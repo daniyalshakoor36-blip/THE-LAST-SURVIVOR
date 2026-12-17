@@ -102,6 +102,16 @@
         white-space: nowrap; background: #0f172a; color: #cbd5e1;
       }
       .mode-pill.active { background: #9333ea; color: #fff; }
+      .level-row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; pointer-events: auto; }
+      .level-pill {
+        display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px;
+        border-radius: 7px; font-size: 11px; font-weight: 600;
+        border: 1px solid #1e293b; background: rgba(15, 23, 42, 0.85); color: #cbd5e1;
+      }
+      .level-pill.active { border-color: #22d3ee; background: rgba(6, 182, 212, 0.22); color: #ecfeff; }
+      .level-pill.locked { opacity: 0.55; }
+      .star-lit { color: #fbbf24; }
+      .star-dim { color: #334155; }
 
       /* HUD */
       #hud-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
@@ -217,6 +227,7 @@
             <div class="font-mono-num" style="display:flex;gap:14px;font-size:13px;font-weight:700;">
               <span id="ts-coins" style="color:#fbbf24;">150 C</span>
               <span id="ts-diamonds" style="color:#38bdf8;">5 G</span>
+              <span id="ts-stars" style="color:#fcd34d;">0/54 ★</span>
             </div>
           </div>
 
@@ -243,8 +254,9 @@
               <text x="0" y="62" fill="url(#scTitleGrad)" font-size="48" font-weight="700" font-family="Chakra Petch, sans-serif" letter-spacing="2">SHADOW CITY</text>
               <text x="2" y="96" fill="#CBD5E1" font-size="20" font-weight="600" font-family="Chakra Petch, sans-serif" letter-spacing="5">THE LAST SURVIVOR</text>
             </svg>
-            <p id="ts-env-desc" style="font-size:13px;color:#cbd5e1;line-height:1.55;margin:0 0 12px 0;"></p>
-            <div id="ts-env-meta" class="font-mono-num" style="font-size:12px;color:#94a3b8;margin-bottom:16px;"></div>
+            <p id="ts-env-desc" style="font-size:13px;color:#cbd5e1;line-height:1.55;margin:0 0 10px 0;"></p>
+            <div id="ts-env-meta" class="font-mono-num" style="font-size:12px;color:#94a3b8;margin-bottom:10px;"></div>
+            <div id="ts-level-row" class="level-row"></div>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;pointer-events:auto;">
               <button id="btn-deploy" class="btn-ui btn-primary">Deploy Now</button>
               <span id="ts-deploy-hint" style="font-size:12px;color:#94a3b8;">Press Enter to start</span>
@@ -538,8 +550,31 @@
         { id: 'ach_world_walker', title: 'Beyond the Wall', description: 'Unlock all 6 Environments.', metric: 'unlockedEnvs', target: 6, rewardCoins: 800, rewardDiamonds: 25 }
       ];
 
+      const LEVELS = ENVIRONMENTS.flatMap((env, envIdx) => [
+        {
+          id: `${env.id}_1`, envId: env.id, levelNumber: 1, layoutVariant: 0,
+          title: 'Perimeter Breach', waves: 2, hasBoss: false, miniBossWave: 0,
+          difficultyScale: 0.88, rewardCoins: 80 + envIdx * 20, rewardDiamonds: 2, rewardXp: 65,
+          objective: `Hold the outer ${env.name} perimeter and neutralize incoming scout squads.`
+        },
+        {
+          id: `${env.id}_2`, envId: env.id, levelNumber: 2, layoutVariant: 1,
+          title: 'Relay Siege', waves: 3, hasBoss: false, miniBossWave: 3,
+          difficultyScale: 1.05, rewardCoins: 120 + envIdx * 25, rewardDiamonds: 3, rewardXp: 95,
+          objective: `Push into the mid-sector relay grid and eliminate armored heavy patrols.`
+        },
+        {
+          id: `${env.id}_3`, envId: env.id, levelNumber: 3, layoutVariant: 2,
+          title: 'Citadel Boss', waves: 4, hasBoss: true, miniBossWave: 0,
+          difficultyScale: 1.2, rewardCoins: 175 + envIdx * 35, rewardDiamonds: 5, rewardXp: 140,
+          objective: `Breach the inner sanctum and destroy ${env.bossName}.`
+        }
+      ]);
+      const getLevelsForEnv = (envId) => LEVELS.filter((l) => l.envId === envId);
+      const getLevelDef = (lvlId) => LEVELS.find((l) => l.id === lvlId) || LEVELS[0];
+
       const MODE_LIST = [
-        { id: 'story', label: 'Story', summary: '3 waves + Boss & Chapter ending' },
+        { id: 'story', label: 'Story Levels', summary: '3 progressive levels per sector + Boss' },
         { id: 'endless', label: 'Endless', summary: 'Infinite escalating survival waves' },
         { id: 'boss_challenge', label: 'Boss Rush', summary: 'Direct Sector Titan showdown' },
         { id: 'time_attack', label: 'Time Attack', summary: '120s high-speed score blitz' },
@@ -566,6 +601,9 @@
           playerName: 'Survivor-01',
           xp: 0, level: 1, skillPoints: 1, coins: 150, diamonds: 5,
           unlockedEnvironments: ['neon_city'],
+          unlockedLevels: ['neon_city_1'],
+          completedLevels: [],
+          levelStars: {},
           completedChapters: [],
           unlockedWeapons: ['pulse_rifle'],
           weaponLevels: { pulse_rifle: 1, cyber_katana: 1, scatter_blaster: 1, rail_piercer: 1, plasma_nova: 1 },
@@ -590,15 +628,22 @@
           if (!raw) return createInitialSave();
           const parsed = JSON.parse(raw);
           const base = createInitialSave();
-          return {
+          const merged = {
             ...base, ...parsed,
             weaponLevels: { ...base.weaponLevels, ...(parsed.weaponLevels || {}) },
             weaponColorAccent: { ...base.weaponColorAccent, ...(parsed.weaponColorAccent || {}) },
             skills: { ...base.skills, ...(parsed.skills || {}) },
             stats: { ...base.stats, ...(parsed.stats || {}) },
             settings: { ...base.settings, ...(parsed.settings || {}) },
-            missionProgress: { ...(parsed.missionProgress || {}) }
+            missionProgress: { ...(parsed.missionProgress || {}) },
+            levelStars: { ...(parsed.levelStars || {}) },
+            unlockedLevels: Array.isArray(parsed.unlockedLevels) ? [...parsed.unlockedLevels] : ['neon_city_1'],
+            completedLevels: Array.isArray(parsed.completedLevels) ? [...parsed.completedLevels] : []
           };
+          merged.unlockedEnvironments.forEach((eid) => {
+            if (!merged.unlockedLevels.includes(`${eid}_1`)) merged.unlockedLevels.push(`${eid}_1`);
+          });
+          return merged;
         } catch {
           return createInitialSave();
         }
@@ -901,35 +946,61 @@
         return t;
       }
 
+      let _armorWeaveTex = null;
+      function getArmorWeaveTex(aniso) {
+        if (_armorWeaveTex) return _armorWeaveTex;
+        const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, 128, 128);
+        for (let y = 0; y < 128; y += 4) {
+          for (let x = 0; x < 128; x += 4) {
+            const odd = ((x + y) / 4) % 2 === 0;
+            ctx.fillStyle = odd ? '#9e9e9e' : '#646464';
+            ctx.fillRect(x, y, 3, 2);
+          }
+        }
+        _armorWeaveTex = new THREE.CanvasTexture(c);
+        _armorWeaveTex.wrapS = _armorWeaveTex.wrapT = THREE.RepeatWrapping;
+        _armorWeaveTex.repeat.set(3, 3);
+        _armorWeaveTex.anisotropy = aniso || 4;
+        return _armorWeaveTex;
+      }
+
       function createWeaponMesh(weaponId, accentHex) {
         const g = new THREE.Group();
-        const gun = new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.85, roughness: 0.25 });
-        const grip = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.2, roughness: 0.8 });
-        const glow = new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 2.2, roughness: 0.15 });
+        const gun = new THREE.MeshPhysicalMaterial({ color: 0x1e293b, metalness: 0.88, roughness: 0.22, clearcoat: 0.45 });
+        const grip = new THREE.MeshStandardMaterial({ color: 0x0b1120, metalness: 0.15, roughness: 0.85 });
+        const chrome = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.92, roughness: 0.2 });
+        const glow = new THREE.MeshStandardMaterial({ color: accentHex, emissive: accentHex, emissiveIntensity: 2.3, roughness: 0.15 });
         if (weaponId === 'cyber_katana') {
-          const h = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.32, 8), grip); h.rotation.x = Math.PI / 2; g.add(h);
-          const gd = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.04), gun); gd.position.z = 0.17; g.add(gd);
-          const sp = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.055, 1.15), gun); sp.position.set(0, 0.01, 0.75); g.add(sp);
-          const ed = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.032, 1.18), glow); ed.position.set(0, -0.022, 0.77); g.add(ed);
+          const h = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.34, 12), grip); h.rotation.x = Math.PI / 2; g.add(h);
+          const pom = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.06, 10), chrome); pom.rotation.x = Math.PI / 2; pom.position.z = -0.18; g.add(pom);
+          const gd = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.045), gun); gd.position.z = 0.18; g.add(gd);
+          const sp = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.052, 1.22), gun); sp.position.set(0, 0.012, 0.8); g.add(sp);
+          const ed = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.028, 1.24), glow); ed.position.set(0, -0.02, 0.82); g.add(ed);
         } else if (weaponId === 'scatter_blaster') {
-          const b = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.65), gun); b.position.z = 0.25; g.add(b);
-          const bt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.48, 8), gun); bt.rotation.x = Math.PI / 2; bt.position.set(0, 0.04, 0.65); g.add(bt);
-          const bl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.48, 8), grip); bl.rotation.x = Math.PI / 2; bl.position.set(0, -0.04, 0.62); g.add(bl);
-          const cr = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.26), glow); cr.position.set(0, 0.04, 0.3); g.add(cr);
+          const st = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.15, 0.26), grip); st.position.set(0, -0.01, -0.08); g.add(st);
+          const b = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.62), gun); b.position.z = 0.26; g.add(b);
+          const bt = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.52, 12), chrome); bt.rotation.x = Math.PI / 2; bt.position.set(0, 0.045, 0.68); g.add(bt);
+          const bl = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.5, 12), grip); bl.rotation.x = Math.PI / 2; bl.position.set(0, -0.042, 0.64); g.add(bl);
+          const cr = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.28), glow); cr.position.set(0, 0.04, 0.34); g.add(cr);
         } else if (weaponId === 'rail_piercer') {
-          const ch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.78), gun); ch.position.z = 0.32; g.add(ch);
-          const rl = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.85), gun); rl.position.set(-0.06, 0.02, 0.82); g.add(rl);
-          const rr = rl.clone(); rr.position.x = 0.06; g.add(rr);
-          const bc = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.9), glow); bc.position.set(0, 0.02, 0.78); g.add(bc);
+          const ch = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.18, 0.8), gun); ch.position.z = 0.3; g.add(ch);
+          const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.26, 12), chrome); sc.rotation.x = Math.PI / 2; sc.position.set(0, 0.13, 0.28); g.add(sc);
+          const rl = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.055, 0.92), chrome); rl.position.set(-0.062, 0.02, 0.86); g.add(rl);
+          const rr = rl.clone(); rr.position.x = 0.062; g.add(rr);
+          const bc = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.042, 0.94), glow); bc.position.set(0, 0.02, 0.82); g.add(bc);
         } else if (weaponId === 'plasma_nova') {
-          const hu = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.74, 10), gun); hu.rotation.x = Math.PI / 2; hu.position.z = 0.36; g.add(hu);
-          const ch = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 14), glow); ch.position.set(0, 0.04, 0.45); g.add(ch);
-          const mr = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.025, 8, 16), glow); mr.position.z = 0.74; g.add(mr);
+          const hu = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.12, 0.78, 14), gun); hu.rotation.x = Math.PI / 2; hu.position.z = 0.36; g.add(hu);
+          const ch = new THREE.Mesh(new THREE.SphereGeometry(0.115, 16, 16), glow); ch.position.set(0, 0.04, 0.45); g.add(ch);
+          const mr = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.026, 10, 20), glow); mr.position.z = 0.76; g.add(mr);
         } else {
+          const st = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.22), grip); st.position.set(0, 0, -0.08); g.add(st);
           const rc = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.56), gun); rc.position.z = 0.24; g.add(rc);
-          const br = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.44, 10), gun); br.rotation.x = Math.PI / 2; br.position.set(0, 0.03, 0.62); g.add(br);
-          const st = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.035, 0.36), glow); st.position.set(0, 0.05, 0.32); g.add(st);
-          const gp = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.09), grip); gp.position.set(0, -0.12, 0.1); gp.rotation.x = 0.25; g.add(gp);
+          const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.2, 10), chrome); sc.rotation.x = Math.PI / 2; sc.position.set(0, 0.115, 0.26); g.add(sc);
+          const br = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.038, 0.48, 12), chrome); br.rotation.x = Math.PI / 2; br.position.set(0, 0.03, 0.65); g.add(br);
+          const stGlow = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.034, 0.38), glow); stGlow.position.set(0, 0.05, 0.32); g.add(stGlow);
+          const gp = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.18, 0.09), grip); gp.position.set(0, -0.12, 0.1); gp.rotation.x = 0.25; g.add(gp);
         }
         g.traverse((c) => { if (c.isMesh) c.castShadow = true; });
         return g;
@@ -937,52 +1008,118 @@
 
       function createPlayerRig(skin, weaponId, weaponAccent) {
         const group = new THREE.Group();
-        const armorMat = new THREE.MeshStandardMaterial({ color: skin.primaryHex, metalness: 0.75, roughness: 0.28 });
-        const underMat = new THREE.MeshStandardMaterial({ color: skin.secondaryHex, metalness: 0.2, roughness: 0.72 });
-        const accentMat = new THREE.MeshStandardMaterial({ color: skin.accentHex, emissive: skin.accentHex, emissiveIntensity: 2.0, roughness: 0.2, metalness: 0.4 });
+        const weave = getArmorWeaveTex(4);
+        const armorMat = new THREE.MeshPhysicalMaterial({ color: skin.primaryHex, metalness: 0.76, roughness: 0.24, clearcoat: 0.68, clearcoatRoughness: 0.22, bumpMap: weave, bumpScale: 0.014 });
+        const underMat = new THREE.MeshStandardMaterial({ color: skin.secondaryHex, metalness: 0.16, roughness: 0.8, bumpMap: weave, bumpScale: 0.02 });
+        const jointMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.88, roughness: 0.32 });
+        const accentMat = new THREE.MeshStandardMaterial({ color: skin.accentHex, emissive: skin.accentHex, emissiveIntensity: 2.1, roughness: 0.18, metalness: 0.35 });
+        const visorMat = new THREE.MeshPhysicalMaterial({ color: skin.accentHex, emissive: skin.accentHex, emissiveIntensity: 1.9, roughness: 0.08, metalness: 0.25, clearcoat: 1.0 });
 
-        const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), new THREE.MeshBasicMaterial({ map: getContactTex(), transparent: true, depthWrite: false, opacity: 0.55 }));
+        const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 1.8), new THREE.MeshBasicMaterial({ map: getContactTex(), transparent: true, depthWrite: false, opacity: 0.58 }));
         contactShadow.rotation.x = -Math.PI / 2; contactShadow.position.y = 0.02; group.add(contactShadow);
 
         const bodyPivot = new THREE.Group(); group.add(bodyPivot);
+
+        // Realistic Anatomically Proportioned Legs (Hip -> Thigh -> Knee Guard -> Calf Greave -> Articulated Boot)
         const makeLeg = (xOff) => {
-          const p = new THREE.Group(); p.position.set(xOff, 0.88, 0);
-          const th = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.46, 0.26), underMat); th.position.y = -0.22; p.add(th);
-          const sh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.44, 0.28), armorMat); sh.position.y = -0.62; p.add(sh);
-          const bt = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.38), armorMat); bt.position.set(0, -0.8, 0.05); p.add(bt);
-          const kg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.04), accentMat); kg.position.set(0, -0.44, 0.15); p.add(kg);
+          const p = new THREE.Group(); p.position.set(xOff, 0.9, 0);
+          const hip = new THREE.Mesh(new THREE.SphereGeometry(0.115, 12, 10), jointMat); p.add(hip);
+          const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.098, 0.42, 12), underMat); thigh.position.y = -0.22; p.add(thigh);
+          const thighPlate = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.28, 0.12), armorMat); thighPlate.position.set(0, -0.22, 0.07); p.add(thighPlate);
+          const knee = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), jointMat); knee.position.y = -0.44; p.add(knee);
+          const kneeGuard = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.14, 0.1), armorMat); kneeGuard.position.set(0, -0.44, 0.1); kneeGuard.rotation.x = -0.18; p.add(kneeGuard);
+          const kneeGlow = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.035, 0.03), accentMat); kneeGlow.position.set(0, -0.44, 0.15); p.add(kneeGlow);
+          const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.108, 0.08, 0.39, 12), armorMat); shin.position.y = -0.66; p.add(shin);
+          const calf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 0.11), underMat); calf.position.set(0, -0.64, -0.07); p.add(calf);
+          const ankle = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.08, 10), jointMat); ankle.position.y = -0.83; p.add(ankle);
+          const boot = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.12, 0.34), armorMat); boot.position.set(0, -0.84, 0.055); p.add(boot);
+          const toe = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.08, 0.12), underMat); toe.position.set(0, -0.86, 0.21); toe.rotation.x = 0.18; p.add(toe);
+          const sole = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 0.38), underMat); sole.position.set(0, -0.88, 0.065); p.add(sole);
           return p;
         };
-        const leftLeg = makeLeg(-0.2), rightLeg = makeLeg(0.2);
+        const leftLeg = makeLeg(-0.185), rightLeg = makeLeg(0.185);
         bodyPivot.add(leftLeg, rightLeg);
 
+        // Pelvis & Tactical Belt with Utility Pouches
+        const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.19, 0.22, 12), underMat);
+        pelvis.scale.set(1.12, 1, 0.82); pelvis.position.set(0, 0.96, 0); bodyPivot.add(pelvis);
+        const codpiece = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.2, 0.24), armorMat); codpiece.position.set(0, 0.94, 0.06); bodyPivot.add(codpiece);
+        const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.265, 0.255, 0.09, 14), armorMat); belt.scale.set(1.12, 1, 0.84); belt.position.set(0, 1.05, 0); bodyPivot.add(belt);
+        const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.05), accentMat); buckle.position.set(0, 1.05, 0.22); bodyPivot.add(buckle);
+        [-0.29, 0.29].forEach((px) => {
+          const pouch = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.14, 0.18), underMat); pouch.position.set(px, 1.04, 0.02); bodyPivot.add(pouch);
+        });
+
+        // Sculpted Athletic Torso + Pectoral Carapace + Rib Vents + Gorget Collar
+        const abdomen = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.23, 0.26, 12), underMat);
+        abdomen.scale.set(1.15, 1, 0.78); abdomen.position.set(0, 1.18, 0); bodyPivot.add(abdomen);
+        for (let r = 0; r < 2; r++) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.055, 0.3), armorMat); rib.position.set(0, 1.14 + r * 0.08, 0.02); bodyPivot.add(rib);
+        }
         const torsoShape = new THREE.Shape();
-        torsoShape.moveTo(-0.34, 0); torsoShape.lineTo(0.34, 0); torsoShape.lineTo(0.42, 0.62); torsoShape.lineTo(-0.42, 0.62); torsoShape.closePath();
-        const torsoGeo = new THREE.ExtrudeGeometry(torsoShape, { depth: 0.34, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 2 });
+        torsoShape.moveTo(-0.27, 0); torsoShape.lineTo(0.27, 0); torsoShape.lineTo(0.38, 0.44); torsoShape.lineTo(-0.38, 0.44); torsoShape.closePath();
+        const torsoGeo = new THREE.ExtrudeGeometry(torsoShape, { depth: 0.26, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 3 });
         torsoGeo.center();
-        const torso = new THREE.Mesh(torsoGeo, armorMat); torso.position.set(0, 1.24, 0); bodyPivot.add(torso);
-        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 12), accentMat); core.rotation.x = Math.PI / 2; core.position.set(0, 1.32, 0.21); bodyPivot.add(core);
-        const pL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.34), armorMat); pL.position.set(-0.48, 1.52, 0); pL.rotation.z = 0.22;
-        const pR = pL.clone(); pR.position.x = 0.48; pR.rotation.z = -0.22; bodyPivot.add(pL, pR);
+        const chest = new THREE.Mesh(torsoGeo, armorMat); chest.position.set(0, 1.44, 0.01); bodyPivot.add(chest);
+        [-0.145, 0.145].forEach((sx) => {
+          const pec = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.12), armorMat);
+          pec.position.set(sx, 1.46, 0.165); pec.rotation.y = sx < 0 ? 0.18 : -0.18; pec.rotation.x = -0.1; bodyPivot.add(pec);
+        });
+        const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.022, 8, 18), jointMat); coreRing.position.set(0, 1.46, 0.215); bodyPivot.add(coreRing);
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.05, 16), accentMat); core.rotation.x = Math.PI / 2; core.position.set(0, 1.46, 0.22); bodyPivot.add(core);
+        const collar = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.045, 8, 16), armorMat); collar.rotation.x = Math.PI / 2 + 0.15; collar.position.set(0, 1.66, 0); bodyPivot.add(collar);
 
-        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.48, 0.22), underMat); pack.position.set(0, 1.28, -0.28); bodyPivot.add(pack);
-        const thrusterGlow = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.34, 10), accentMat);
-        thrusterGlow.rotation.x = Math.PI; thrusterGlow.position.set(0, 1.0, -0.32); thrusterGlow.visible = false; bodyPivot.add(thrusterGlow);
+        // Tactical Thruster Pack with Twin Vector Nozzles
+        const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.42, 0.18), armorMat); pack.position.set(0, 1.44, -0.24); bodyPivot.add(pack);
+        const packCore = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.24, 0.05), accentMat); packCore.position.set(0, 1.45, -0.34); bodyPivot.add(packCore);
+        [-0.12, 0.12].forEach((nx) => {
+          const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, 0.14, 10), jointMat); noz.position.set(nx, 1.2, -0.27); noz.rotation.x = 0.2; bodyPivot.add(noz);
+        });
+        const thrusterGlow = new THREE.Group(); thrusterGlow.position.set(0, 1.04, -0.3); thrusterGlow.visible = false;
+        [-0.12, 0.12].forEach((nx) => {
+          const fl = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.36, 10), accentMat); fl.rotation.x = Math.PI; fl.position.set(nx, 0, 0); thrusterGlow.add(fl);
+        });
+        bodyPivot.add(thrusterGlow);
 
-        const head = new THREE.Group(); head.position.set(0, 1.78, 0);
-        head.add(new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.4, 0.42), armorMat));
-        const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.08), accentMat); visor.position.set(0, 0.03, 0.2); head.add(visor);
-        const crest = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.38), accentMat); crest.position.set(0, 0.22, -0.02); head.add(crest);
+        // Sculpted Realistic Tactical Helmet (Neck + Cranium + Angular Chin Respirator + Panoramic Curved Visor + Comms Antenna)
+        const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.115, 0.14, 12), underMat); neck.position.set(0, 1.71, 0); bodyPivot.add(neck);
+        const head = new THREE.Group(); head.position.set(0, 1.88, 0.01);
+        const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.195, 18, 14), armorMat); cranium.scale.set(0.92, 1.06, 1.08); head.add(cranium);
+        const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.24), armorMat); jaw.position.set(0, -0.095, 0.065); jaw.rotation.x = 0.14; head.add(jaw);
+        const mask = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.08, 0.1, 8), jointMat); mask.rotation.x = Math.PI / 2; mask.position.set(0, -0.1, 0.19); head.add(mask);
+        const brow = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.065, 0.18), armorMat); brow.position.set(0, 0.085, 0.13); brow.rotation.x = 0.22; head.add(brow);
+        const visor = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.188, 0.105, 18, 1, false, -Math.PI * 0.34, Math.PI * 0.68), visorMat);
+        visor.position.set(0, 0.02, 0.025); head.add(visor);
+        const crest = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.065, 0.32), accentMat); crest.position.set(0, 0.205, -0.02); head.add(crest);
+        [-0.195, 0.195].forEach((ex) => {
+          const ear = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.05, 10), jointMat); ear.rotation.z = Math.PI / 2; ear.position.set(ex, 0, -0.01); head.add(ear);
+        });
+        const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.014, 0.22, 6), jointMat); antenna.position.set(-0.21, 0.14, -0.04); head.add(antenna);
         bodyPivot.add(head);
 
-        const leftArm = new THREE.Group(); leftArm.position.set(-0.48, 1.44, 0);
-        const lU = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.52, 0.2), underMat); lU.position.y = -0.22; leftArm.add(lU); bodyPivot.add(leftArm);
-        const rightArm = new THREE.Group(); rightArm.position.set(0.48, 1.44, 0);
-        const rU = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.48, 0.2), armorMat); rU.position.y = -0.2; rightArm.add(rU);
-        const weaponMount = new THREE.Group(); weaponMount.position.set(0, -0.36, 0.16);
-        weaponMount.add(createWeaponMesh(weaponId, weaponAccent)); rightArm.add(weaponMount); bodyPivot.add(rightArm);
+        // Articulated Multi-Jointed Arms (Pauldron -> Bicep -> Elbow Cuff -> Forearm Gauntlet -> Glove)
+        const makeArm = (side) => {
+          const arm = new THREE.Group(); arm.position.set(side * 0.45, 1.56, 0);
+          const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 10), jointMat); arm.add(shoulder);
+          const pauldron = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.28), armorMat);
+          pauldron.position.set(side * 0.04, 0.04, 0); pauldron.rotation.z = -side * 0.32; arm.add(pauldron);
+          const pauldronTrim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.24), accentMat);
+          pauldronTrim.position.set(side * 0.06, 0.12, 0); pauldronTrim.rotation.z = -side * 0.32; arm.add(pauldronTrim);
+          const bicep = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.078, 0.26, 12), underMat); bicep.position.y = -0.15; arm.add(bicep);
+          const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 8), jointMat); elbow.position.y = -0.29; arm.add(elbow);
+          const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.27, 12), armorMat); forearm.position.set(0, -0.42, 0.03); forearm.rotation.x = -0.16; arm.add(forearm);
+          const wristStrip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.03), accentMat); wristStrip.position.set(side * 0.06, -0.42, 0.09); arm.add(wristStrip);
+          const glove = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.11, 0.12), underMat); glove.position.set(0, -0.56, 0.06); arm.add(glove);
+          return arm;
+        };
+        const leftArm = makeArm(-1);
+        const rightArm = makeArm(1);
+        const weaponMount = new THREE.Group(); weaponMount.position.set(0, -0.56, 0.12);
+        weaponMount.add(createWeaponMesh(weaponId, weaponAccent));
+        rightArm.add(weaponMount);
+        bodyPivot.add(leftArm, rightArm);
 
-        const shieldDome = new THREE.Mesh(new THREE.SphereGeometry(1.35, 20, 16), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.22, wireframe: true, depthWrite: false }));
+        const shieldDome = new THREE.Mesh(new THREE.SphereGeometry(1.38, 22, 16), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.22, wireframe: true, depthWrite: false }));
         shieldDome.position.y = 1.1; shieldDome.visible = false; group.add(shieldDome);
         const overdriveRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.18, 32), new THREE.MeshBasicMaterial({ color: 0xa855f7, side: THREE.DoubleSide, transparent: true, opacity: 0.8, depthWrite: false }));
         overdriveRing.rotation.x = -Math.PI / 2; overdriveRing.position.y = 0.06; overdriveRing.visible = false; group.add(overdriveRing);
@@ -993,46 +1130,124 @@
 
       function createEnemyRig(archetype, envPrimary, envSecondary) {
         const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
-        const scale = archetype === 'boss' ? 2.4 : archetype === 'bruiser' ? 1.45 : archetype === 'shooter' ? 1.0 : 0.95;
-        const hullMat = new THREE.MeshStandardMaterial({ color: archetype === 'boss' ? 0x18181b : 0x1e293b, metalness: 0.78, roughness: 0.3 });
-        const darkMat = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.35, roughness: 0.7 });
+        const scale = archetype === 'boss' ? 2.45 : archetype === 'bruiser' ? 1.48 : archetype === 'shooter' ? 1.04 : 0.96;
+        const weave = getArmorWeaveTex(4);
+        const hullMat = new THREE.MeshPhysicalMaterial({ color: archetype === 'boss' ? 0x18181b : archetype === 'bruiser' ? 0x27272a : 0x1e293b, metalness: 0.8, roughness: 0.26, clearcoat: 0.55, bumpMap: weave, bumpScale: 0.015 });
+        const darkMat = new THREE.MeshStandardMaterial({ color: 0x090d16, metalness: 0.35, roughness: 0.72, bumpMap: weave, bumpScale: 0.02 });
+        const steelMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.9, roughness: 0.28 });
         const glowCol = new THREE.Color(archetype === 'boss' ? envSecondary : envPrimary);
-        const glowMat = new THREE.MeshStandardMaterial({ color: glowCol, emissive: glowCol, emissiveIntensity: 2.2, roughness: 0.2 });
+        const glowMat = new THREE.MeshStandardMaterial({ color: glowCol, emissive: glowCol, emissiveIntensity: 2.3, roughness: 0.16 });
         const flashMaterials = [hullMat, darkMat];
 
-        const sh = new THREE.Mesh(new THREE.PlaneGeometry(1.7 * scale, 1.7 * scale), new THREE.MeshBasicMaterial({ map: getContactTex(), transparent: true, depthWrite: false, opacity: 0.52 }));
+        const sh = new THREE.Mesh(new THREE.PlaneGeometry(1.75 * scale, 1.75 * scale), new THREE.MeshBasicMaterial({ map: getContactTex(), transparent: true, depthWrite: false, opacity: 0.56 }));
         sh.rotation.x = -Math.PI / 2; sh.position.y = 0.02; group.add(sh);
-        const telegraphRing = new THREE.Mesh(new THREE.RingGeometry(0.95 * scale, 1.2 * scale, 28), new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false }));
+        const telegraphRing = new THREE.Mesh(new THREE.RingGeometry(0.95 * scale, 1.22 * scale, 30), new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false }));
         telegraphRing.rotation.x = -Math.PI / 2; telegraphRing.position.y = 0.05; group.add(telegraphRing);
 
         let leftLimb = new THREE.Group(), rightLimb = new THREE.Group();
+        const rotors = [], coreRings = [];
+
         if (archetype === 'shooter') {
-          const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.52, 1), hullMat); c.position.y = 1.45; body.add(c);
-          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 12), glowMat); eye.position.set(0, 1.45, 0.44); body.add(eye);
-          const rg = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.06, 8, 20), darkMat); rg.rotation.x = Math.PI / 2; rg.position.y = 1.45; body.add(rg);
-          leftLimb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.28, 0.55), hullMat); leftLimb.position.set(-0.76, 1.45, 0.05);
-          rightLimb = leftLimb.clone(); rightLimb.position.x = 0.76; body.add(leftLimb, rightLimb);
+          // Aero-Tactical Combat Drone (Lathe Fuselage + Sensor Lens + Twin Ducted Rotor Nacelles + Dual Cannons)
+          const pts = [new THREE.Vector2(0.01, -0.36), new THREE.Vector2(0.32, -0.26), new THREE.Vector2(0.56, 0.0), new THREE.Vector2(0.42, 0.22), new THREE.Vector2(0.01, 0.32)];
+          const hull = new THREE.Mesh(new THREE.LatheGeometry(pts, 18), hullMat); hull.position.y = 1.5; body.add(hull);
+          const trimRing = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.032, 8, 24), glowMat); trimRing.rotation.x = Math.PI / 2; trimRing.position.y = 1.5; body.add(trimRing);
+          const eyeHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.16, 14), darkMat); eyeHousing.rotation.x = Math.PI / 2; eyeHousing.position.set(0, 1.48, 0.45); body.add(eyeHousing);
+          const eye = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 14), glowMat); eye.position.set(0, 1.48, 0.51); body.add(eye);
+          [-1, 1].forEach((side) => {
+            const strut = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.07, 0.14), steelMat); strut.position.set(side * 0.64, 1.52, 0); body.add(strut);
+            const duct = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.05, 8, 16), darkMat); duct.rotation.x = Math.PI / 2; duct.position.set(side * 0.9, 1.54, 0); body.add(duct);
+            const blade = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.02, 0.07), glowMat); blade.position.set(side * 0.9, 1.54, 0); body.add(blade);
+            rotors.push(blade);
+            const gunPod = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.54, 10), steelMat); gunPod.rotation.x = Math.PI / 2; gunPod.position.set(side * 0.34, 1.24, 0.26); body.add(gunPod);
+          });
+          leftLimb = new THREE.Group(); rightLimb = new THREE.Group();
         } else if (archetype === 'rusher') {
-          const ch = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.96), hullMat); ch.position.y = 0.86; body.add(ch);
-          const hd = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.56, 6), darkMat); hd.rotation.x = Math.PI / 2; hd.position.set(0, 0.98, 0.65); body.add(hd);
-          const vs = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.12), glowMat); vs.position.set(0, 1.04, 0.66); body.add(vs);
-          leftLimb = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.64, 0.22), darkMat); leftLimb.position.set(-0.38, 0.42, 0.16);
-          rightLimb = leftLimb.clone(); rightLimb.position.x = 0.38; body.add(leftLimb, rightLimb);
-        } else {
-          const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.55 * scale, 0.42 * scale, 0.95 * scale, 8), hullMat); tr.position.y = 1.28 * scale; body.add(tr);
-          const sL = new THREE.Mesh(new THREE.BoxGeometry(0.36 * scale, 0.36 * scale, 0.46 * scale), darkMat); sL.position.set(-0.68 * scale, 1.62 * scale, 0);
-          const sR = sL.clone(); sR.position.x = 0.68 * scale; body.add(sL, sR);
-          const hd = new THREE.Mesh(new THREE.BoxGeometry(0.44 * scale, 0.36 * scale, 0.44 * scale), darkMat); hd.position.set(0, 1.9 * scale, 0.08 * scale); body.add(hd);
-          const vs = new THREE.Mesh(new THREE.BoxGeometry(0.4 * scale, 0.11 * scale, 0.1 * scale), glowMat); vs.position.set(0, 1.9 * scale, 0.29 * scale); body.add(vs);
-          const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.24 * scale, 0), glowMat); cr.position.set(0, 1.32 * scale, 0.48 * scale); body.add(cr);
-          if (archetype === 'boss') {
-            const cw = new THREE.Mesh(new THREE.TorusGeometry(0.52 * scale, 0.06 * scale, 8, 16), glowMat); cw.rotation.x = Math.PI / 2; cw.position.y = 2.28 * scale; body.add(cw);
+          // Predatory Cyber-Stalker (Curved Spine + Ribcage + Cyber-Skull w/ Mandibles + Digitigrade Legs + Clawed Forelimbs)
+          const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.24, 0.36), darkMat); pelvis.position.set(0, 0.72, -0.14); body.add(pelvis);
+          const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.2, 0.62, 10), hullMat); torso.rotation.x = 0.58; torso.position.set(0, 0.98, 0.1); body.add(torso);
+          for (let v = 0; v < 4; v++) {
+            const spineFin = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.22, 5), glowMat);
+            spineFin.rotation.x = -0.35; spineFin.position.set(0, 1.0 + v * 0.09, -0.12 + v * 0.15); body.add(spineFin);
           }
-          leftLimb = new THREE.Mesh(new THREE.BoxGeometry(0.24 * scale, 0.8 * scale, 0.26 * scale), darkMat); leftLimb.position.set(-0.3 * scale, 0.42 * scale, 0);
-          rightLimb = leftLimb.clone(); rightLimb.position.x = 0.3 * scale; body.add(leftLimb, rightLimb);
+          const headGrp = new THREE.Group(); headGrp.position.set(0, 1.22, 0.46);
+          const skull = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 12), hullMat); skull.scale.set(0.88, 0.82, 1.32); headGrp.add(skull);
+          [-0.085, 0.085].forEach((ex) => {
+            const optic = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), glowMat); optic.position.set(ex, 0.04, 0.22); headGrp.add(optic);
+            const jawBlade = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 5), steelMat); jawBlade.rotation.x = Math.PI * 0.44; jawBlade.position.set(ex * 1.15, -0.08, 0.23); headGrp.add(jawBlade);
+          });
+          body.add(headGrp);
+          const makeStalkerLeg = (side) => {
+            const p = new THREE.Group(); p.position.set(side * 0.26, 0.72, -0.08);
+            const th = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.07, 0.42, 10), darkMat); th.rotation.x = -0.35; th.position.set(0, -0.18, 0.08); p.add(th);
+            const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.045, 0.44, 10), hullMat); sh.rotation.x = 0.25; sh.position.set(0, -0.5, 0.02); p.add(sh);
+            const talon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.28), steelMat); talon.position.set(0, -0.68, 0.1); p.add(talon);
+            return p;
+          };
+          leftLimb = makeStalkerLeg(-1); rightLimb = makeStalkerLeg(1);
+          body.add(leftLimb, rightLimb);
+          [-1, 1].forEach((side) => {
+            const clawArm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.05, 0.56, 8), hullMat);
+            clawArm.position.set(side * 0.34, 0.96, 0.32); clawArm.rotation.x = -0.65; body.add(clawArm);
+          });
+        } else {
+          // Heavy Juggernaut ('bruiser') or Sector Overlord Dreadnought Titan ('boss')
+          const isBoss = archetype === 'boss';
+          const makeMechLeg = (side) => {
+            const p = new THREE.Group(); p.position.set(side * 0.28 * scale, 0.88 * scale, 0);
+            const hip = new THREE.Mesh(new THREE.SphereGeometry(0.14 * scale, 12, 10), steelMat); p.add(hip);
+            const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.13 * scale, 0.42 * scale, 12), darkMat); thigh.position.y = -0.22 * scale; p.add(thigh);
+            const knee = new THREE.Mesh(new THREE.BoxGeometry(0.22 * scale, 0.16 * scale, 0.22 * scale), hullMat); knee.position.set(0, -0.44 * scale, 0.06 * scale); p.add(knee);
+            const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * scale, 0.18 * scale, 0.44 * scale, 10), hullMat); greave.position.y = -0.66 * scale; p.add(greave);
+            const foot = new THREE.Mesh(new THREE.BoxGeometry(0.28 * scale, 0.14 * scale, 0.42 * scale), darkMat); foot.position.set(0, -0.82 * scale, 0.07 * scale); p.add(foot);
+            return p;
+          };
+          leftLimb = makeMechLeg(-1); rightLimb = makeMechLeg(1);
+          body.add(leftLimb, rightLimb);
+
+          const waist = new THREE.Mesh(new THREE.CylinderGeometry(0.36 * scale, 0.3 * scale, 0.26 * scale, 12), darkMat); waist.position.y = 0.96 * scale; body.add(waist);
+          const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.56 * scale, 0.4 * scale, 0.72 * scale, 12), hullMat); torso.scale.set(1.12, 1, 0.86); torso.position.y = 1.42 * scale; body.add(torso);
+          const chestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.84 * scale, 0.5 * scale, 0.22 * scale), hullMat); chestPlate.position.set(0, 1.48 * scale, 0.36 * scale); body.add(chestPlate);
+          const core = new THREE.Mesh(new THREE.CylinderGeometry(0.15 * scale, 0.15 * scale, 0.08 * scale, 16), glowMat); core.rotation.x = Math.PI / 2; core.position.set(0, 1.48 * scale, 0.46 * scale); body.add(core);
+
+          [-1, 1].forEach((side) => {
+            const pld = new THREE.Mesh(new THREE.BoxGeometry(0.42 * scale, 0.34 * scale, 0.52 * scale), hullMat);
+            pld.position.set(side * 0.72 * scale, 1.72 * scale, 0); pld.rotation.z = -side * 0.22; body.add(pld);
+            const trim = new THREE.Mesh(new THREE.BoxGeometry(0.38 * scale, 0.06 * scale, 0.54 * scale), glowMat);
+            trim.position.set(side * 0.74 * scale, 1.88 * scale, 0); trim.rotation.z = -side * 0.22; body.add(trim);
+            const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.13 * scale, 0.11 * scale, 0.58 * scale, 10), darkMat);
+            arm.position.set(side * 0.72 * scale, 1.3 * scale, 0.12 * scale); arm.rotation.x = -0.38; body.add(arm);
+          });
+
+          // Right Arm Rotary/Siege Cannon & Left Arm Ballistic Shield
+          const gun = new THREE.Mesh(new THREE.CylinderGeometry(0.11 * scale, 0.12 * scale, 0.74 * scale, 12), steelMat);
+          gun.rotation.x = Math.PI / 2; gun.position.set(0.72 * scale, 1.06 * scale, 0.5 * scale); body.add(gun);
+          const gunTip = new THREE.Mesh(new THREE.TorusGeometry(0.1 * scale, 0.025 * scale, 8, 14), glowMat);
+          gunTip.position.set(0.72 * scale, 1.06 * scale, 0.87 * scale); body.add(gunTip);
+          const shield = new THREE.Mesh(new THREE.BoxGeometry(0.12 * scale, 0.68 * scale, 0.48 * scale), hullMat);
+          shield.position.set(-0.84 * scale, 1.18 * scale, 0.34 * scale); shield.rotation.y = 0.28; body.add(shield);
+
+          // Sculpted Mech Helmet + Visor
+          const helm = new THREE.Mesh(new THREE.SphereGeometry(0.24 * scale, 14, 12), darkMat); helm.scale.set(1, 0.96, 1.12); helm.position.set(0, 1.94 * scale, 0.06 * scale); body.add(helm);
+          const visor = new THREE.Mesh(new THREE.BoxGeometry(0.36 * scale, 0.09 * scale, 0.12 * scale), glowMat); visor.position.set(0, 1.95 * scale, 0.26 * scale); body.add(visor);
+
+          if (isBoss) {
+            // Dreadnought Horns + Shoulder Missile Pods + Counter-Rotating Fusion Core Rings
+            [-0.22, 0.22].forEach((hx) => {
+              const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08 * scale, 0.42 * scale, 6), steelMat);
+              horn.position.set(hx * scale, 2.22 * scale, 0.05 * scale); horn.rotation.z = hx < 0 ? 0.35 : -0.35; body.add(horn);
+              const pod = new THREE.Mesh(new THREE.BoxGeometry(0.3 * scale, 0.28 * scale, 0.36 * scale), darkMat);
+              pod.position.set(hx * 3.1 * scale, 2.02 * scale, -0.06 * scale); body.add(pod);
+            });
+            const gyro1 = new THREE.Mesh(new THREE.TorusGeometry(0.36 * scale, 0.036 * scale, 8, 22), glowMat);
+            gyro1.position.set(0, 1.48 * scale, 0.52 * scale); body.add(gyro1);
+            const gyro2 = new THREE.Mesh(new THREE.TorusGeometry(0.56 * scale, 0.04 * scale, 8, 24), glowMat);
+            gyro2.rotation.x = Math.PI / 2; gyro2.position.y = 2.38 * scale; body.add(gyro2);
+            coreRings.push(gyro1, gyro2);
+          }
         }
         body.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; } });
-        return { group, body, leftLimb, rightLimb, telegraphRing, flashMaterials };
+        return { group, body, leftLimb, rightLimb, rotors, coreRings, telegraphRing, flashMaterials };
       }
 
       function createPickupMesh(kind) {
@@ -1066,11 +1281,13 @@
       }
 
       // =========================================================================
-      // 5. ENVIRONMENT BUILDER (6 DISTINCT 3D WORLDS + DAY/NIGHT CYCLE)
+      // 5. ENVIRONMENT BUILDER (6 WORLDS × 3 LEVEL LAYOUTS + INTERACTIVE PROPS)
       // =========================================================================
-      function buildEnvironment(env, maxAniso, quality, weatherEnabled) {
-        const group = new THREE.Group(), obstacles = [], emissiveMaterials = [], animatedObjects = [], disposables = [];
+      function buildEnvironment(env, maxAniso, quality, weatherEnabled, layoutVariant = 0) {
+        const group = new THREE.Group(), obstacles = [], barrels = [], pads = [], emissiveMaterials = [], animatedObjects = [], disposables = [];
         const arenaRadius = 46;
+        const angShift = layoutVariant * 0.62;
+        const distShift = layoutVariant === 1 ? -3.5 : layoutVariant === 2 ? 2.5 : 0;
 
         const { map, rMap } = createGroundTex(env.id, maxAniso);
         disposables.push(map, rMap);
@@ -1097,15 +1314,17 @@
           const tMat = new THREE.MeshStandardMaterial({ color: 0x111827, map: fTex, emissiveMap: fTex, emissive: 0xffffff, emissiveIntensity: 0.85, metalness: 0.65, roughness: 0.35 });
           const dMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.3 });
           disposables.push(tMat, dMat);
-          [0.4, 1.3, 2.2, 3.3, 4.4, 5.4].forEach((ang, idx) => {
-            const dist = 16 + (idx % 2) * 10, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 6 + layoutVariant;
+          for (let idx = 0; idx < count; idx++) {
+            const ang = (idx / count) * Math.PI * 2 + 0.4 + angShift;
+            const dist = 16 + (idx % 2) * 10 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             const py = new THREE.Group(); py.position.set(x, 0, z);
             const b = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 3), dMat); b.position.y = 0.25; b.castShadow = true; b.receiveShadow = true; py.add(b);
-            const s = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.8, 2.2), tMat); s.position.y = 2.65; s.castShadow = true; py.add(s);
-            const st = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.22, 2.34), idx % 2 === 0 ? neonMat : secMat); st.position.y = 4.5; py.add(st);
-            const cp = new THREE.Mesh(new THREE.ConeGeometry(1.4, 1.2, 4), dMat); cp.rotation.y = Math.PI / 4; cp.position.y = 5.6; py.add(cp);
+            const s = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.8 + layoutVariant * 0.6, 2.2), tMat); s.position.y = 2.65; s.castShadow = true; py.add(s);
+            const st = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.22, 2.34), idx % 2 === 0 ? neonMat : secMat); st.position.y = 4.5 + layoutVariant * 0.4; py.add(st);
+            const cp = new THREE.Mesh(new THREE.ConeGeometry(1.4, 1.2, 4), dMat); cp.rotation.y = Math.PI / 4; cp.position.y = 5.6 + layoutVariant * 0.5; py.add(cp);
             group.add(py); obstacles.push({ x, z, radius: 1.85 });
-          });
+          }
           for (let i = 0; i < 34; i++) {
             const ang = (i / 34) * Math.PI * 2 + (i % 3) * 0.04, dist = arenaRadius + 8 + (i % 4) * 11, w = 8 + (i % 3) * 4, h = 22 + ((i * 7) % 34);
             const bg = new THREE.Group(); bg.position.set(Math.cos(ang) * dist, 0, Math.sin(ang) * dist);
@@ -1125,8 +1344,9 @@
             const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.7 * sc, 3.4 * sc, 7), lf); c2.position.y = 7.4 * sc; tr.add(c2);
             group.add(tr); if (obs) obstacles.push({ x, z, radius: 1.15 * sc });
           };
-          for (let i = 0; i < 8; i++) {
-            const ang = (i / 8) * Math.PI * 2 + 0.25, dist = 17 + (i % 2) * 11, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 8 + layoutVariant;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + 0.25 + angShift, dist = 17 + (i % 2) * 11 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             if (i % 2 === 0) mkTree(x, z, 1.15, true);
             else {
               const ob = new THREE.Group(); ob.position.set(x, 0, z);
@@ -1143,8 +1363,9 @@
         } else if (env.id === 'desert_base') {
           const sr = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.9 }), bm = new THREE.MeshStandardMaterial({ color: 0x332d29, roughness: 0.55, metalness: 0.5 });
           disposables.push(sr, bm);
-          for (let i = 0; i < 6; i++) {
-            const ang = (i / 6) * Math.PI * 2 + 0.3, dist = 18 + (i % 2) * 10, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 6 + layoutVariant;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + 0.3 + angShift, dist = 18 + (i % 2) * 10 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             const bk = new THREE.Group(); bk.position.set(x, 0, z); bk.rotation.y = -ang;
             const hl = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.5, 2.4, 6), bm); hl.position.y = 1.2; hl.castShadow = true; bk.add(hl);
             const tm = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.25, 2.8), neonMat); tm.position.y = 2.45; bk.add(tm);
@@ -1162,8 +1383,9 @@
         } else if (env.id === 'frozen_mountains') {
           const rk = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82 }), ic = new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, emissive: 0x0284c7, emissiveIntensity: 0.35, roughness: 0.12, metalness: 0.15, clearcoat: 1.0 });
           disposables.push(rk, ic);
-          for (let i = 0; i < 7; i++) {
-            const ang = (i / 7) * Math.PI * 2, dist = 17 + (i % 2) * 10, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 7 + layoutVariant;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + angShift, dist = 17 + (i % 2) * 10 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             const sp = new THREE.Group(); sp.position.set(x, 0, z);
             const bs = new THREE.Mesh(new THREE.DodecahedronGeometry(1.9, 0), rk); bs.position.y = 0.8; bs.scale.set(1.2, 0.7, 1.2); sp.add(bs);
             const sh = new THREE.Mesh(new THREE.ConeGeometry(1.2, 5.2, 5), ic); sh.position.y = 3.0; sh.castShadow = true; sp.add(sh);
@@ -1179,8 +1401,9 @@
           const al = new THREE.MeshStandardMaterial({ color: 0x1e1b2e, metalness: 0.82, roughness: 0.25 });
           const gl = new THREE.MeshStandardMaterial({ color: 0x22d3ee, emissive: 0x0891b2, emissiveIntensity: 0.7, transparent: true, opacity: 0.45, roughness: 0.1 });
           disposables.push(al, gl);
-          for (let i = 0; i < 8; i++) {
-            const ang = (i / 8) * Math.PI * 2 + 0.18, dist = 16 + (i % 2) * 11, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 8 + layoutVariant;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + 0.18 + angShift, dist = 16 + (i % 2) * 11 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             const un = new THREE.Group(); un.position.set(x, 0, z);
             const pl = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 0.7, 8), al); pl.position.y = 0.35; un.add(pl);
             const tb = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 4.2, 16), gl); tb.position.y = 2.8; un.add(tb);
@@ -1197,8 +1420,9 @@
         } else {
           const bs = new THREE.MeshStandardMaterial({ color: 0x1c1214, roughness: 0.85, metalness: 0.25 }), st = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.5, metalness: 0.72 });
           disposables.push(bs, st);
-          for (let i = 0; i < 7; i++) {
-            const ang = (i / 7) * Math.PI * 2 + 0.2, dist = 17 + (i % 2) * 10, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
+          const count = 7 + layoutVariant;
+          for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + 0.2 + angShift, dist = 17 + (i % 2) * 10 + distShift, x = Math.cos(ang) * dist, z = Math.sin(ang) * dist;
             const rn = new THREE.Group(); rn.position.set(x, 0, z);
             const pl = new THREE.Mesh(new THREE.BoxGeometry(2.4, 5.2, 2.4), st); pl.position.y = 2.4; pl.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.14; pl.castShadow = true; rn.add(pl);
             const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.75, 0), neonMat); cr.position.y = 5.4; rn.add(cr);
@@ -1209,6 +1433,38 @@
             const sl = new THREE.Mesh(new THREE.BoxGeometry(6, h, 5), i % 2 === 0 ? bs : st);
             sl.position.set(Math.cos(ang) * dist, h / 2 - 1, Math.sin(ang) * dist); sl.rotation.z = ((i % 3) - 1) * 0.16; sl.rotation.y = ang; group.add(sl);
           }
+        }
+
+        // Interactive Shootable Explosive Plasma Barrels (per-level tactical traps)
+        const barrelMat = new THREE.MeshPhysicalMaterial({ color: 0x991b1b, metalness: 0.6, roughness: 0.32, clearcoat: 0.4 });
+        const barrelBand = new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0xea580c, emissiveIntensity: 1.8, roughness: 0.2 });
+        disposables.push(barrelMat, barrelBand);
+        const barrelCount = 4 + layoutVariant;
+        for (let b = 0; b < barrelCount; b++) {
+          const ang = (b / barrelCount) * Math.PI * 2 + 0.78 + angShift * 0.5;
+          const rad = 11 + (b % 2) * 11;
+          const bx = Math.cos(ang) * rad, bz = Math.sin(ang) * rad;
+          if (obstacles.some((o) => Math.hypot(o.x - bx, o.z - bz) < o.radius + 2.2)) continue;
+          const bg = new THREE.Group(); bg.position.set(bx, 0, bz);
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.5, 1.35, 14), barrelMat); cyl.position.y = 0.68; cyl.castShadow = true; bg.add(cyl);
+          const bnd = new THREE.Mesh(new THREE.CylinderGeometry(0.505, 0.505, 0.22, 14), barrelBand); bnd.position.y = 0.88; bg.add(bnd);
+          const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 10), barrelBand); cap.position.y = 1.4; bg.add(cap);
+          group.add(bg);
+          barrels.push({ mesh: bg, x: bx, z: bz, radius: 0.75, hp: 35, active: true });
+        }
+
+        // Tactical Recharge / Nanite Heal Pads (active on Levels 2 & 3)
+        if (layoutVariant >= 1) {
+          const padDefs = [{ kind: 'heal', x: -13, z: 0, col: 0x10b981 }, { kind: 'energy', x: 13, z: 0, col: 0x06b6d4 }];
+          padDefs.forEach((pd) => {
+            const pMat = new THREE.MeshStandardMaterial({ color: pd.col, emissive: pd.col, emissiveIntensity: 1.8, roughness: 0.25 });
+            disposables.push(pMat);
+            const pg = new THREE.Group(); pg.position.set(pd.x, 0.04, pd.z);
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.65, 0.1, 20), new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.8, roughness: 0.3 })); pg.add(base);
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.07, 8, 24), pMat); ring.rotation.x = Math.PI / 2; ring.position.y = 0.07; pg.add(ring);
+            group.add(pg);
+            pads.push({ mesh: pg, ringMat: pMat, kind: pd.kind, x: pd.x, z: pd.z, cooldown: 0 });
+          });
         }
 
         let weatherPoints = null, weatherVelocities = null;
@@ -1229,7 +1485,7 @@
           weatherPoints = new THREE.Points(wg, wm); weatherPoints.frustumCulled = false; weatherVelocities = vel; group.add(weatherPoints);
         }
 
-        return { group, obstacles, arenaRadius, weatherPoints, weatherVelocities, weatherType: env.weatherType, emissiveMaterials, animatedObjects, disposables };
+        return { group, obstacles, barrels, pads, arenaRadius, weatherPoints, weatherVelocities, weatherType: env.weatherType, emissiveMaterials, animatedObjects, disposables };
       }
 
       const _skyCol = new THREE.Color(), _dayCol = new THREE.Color(0x1f365c), _duskCol = new THREE.Color(0x3a1e3e), _dawnCol = new THREE.Color(0x284366), _nightCol = new THREE.Color();
@@ -1263,6 +1519,7 @@
 
       let save = loadSave();
       let selectedEnvId = 'neon_city';
+      let selectedLevelId = 'neon_city_1';
       let selectedMode = 'story';
       let screenMode = 'title'; // 'title' | 'playing'
       let isPaused = false;
@@ -1323,11 +1580,11 @@
       applyRendererQuality();
 
       // Engine Runtime State
-      let builtEnv = null, playerRig = null, currentEnvDef = getEnvDef('neon_city');
+      let builtEnv = null, playerRig = null, currentEnvDef = getEnvDef('neon_city'), currentLevelDef = getLevelDef('neon_city_1');
       let engineState = 'attract'; // 'attract' | 'playing' | 'paused'
       let px = 0, py = 0, pz = 0, pvy = 0, pYaw = 0, pHp = 120, pMaxHp = 120, pEnergy = 100, pMaxEnergy = 100, pShield = 0;
       let pGrounded = true, coyoteTimer = 0, jumpBufferTimer = 0, dashTimer = 0, dashCooldown = 0, dashDirX = 0, dashDirZ = 1;
-      let invulnTimer = 0, fireCooldown = 0, meleeAnimTimer = 0, damageBoostTimer = 0, overdriveTimer = 0, overdriveCooldown = 0, empCooldown = 0, aegisCooldown = 0;
+      let invulnTimer = 0, fireCooldown = 0, recoilKick = 0, meleeAnimTimer = 0, damageBoostTimer = 0, overdriveTimer = 0, overdriveCooldown = 0, empCooldown = 0, aegisCooldown = 0;
       let footstepTimer = 0, walkAnimTime = 0, activeWeapon = save.equippedWeapon;
       let wave = 1, waveSpawnRemaining = 0, waveSpawnTimer = 0, waveClearDelay = 0;
       let kills = 0, bossesDefeated = 0, score = 0, combo = 0, comboTimer = 0, coinsEarned = 0, diamondsEarned = 0, xpEarned = 0, boxesOpened = 0, critsLanded = 0;
@@ -1348,13 +1605,13 @@
         enemies = []; projectiles = []; pickups = []; particles = []; slashArcs = []; popups = [];
       }
 
-      function loadEnvironmentAndPlayer(envId) {
+      function loadEnvironmentAndPlayer(envId, layoutVariant = 0) {
         if (builtEnv) { scene.remove(builtEnv.group); builtEnv.disposables.forEach((d) => d.dispose()); }
         if (playerRig) scene.remove(playerRig.group);
         currentEnvDef = getEnvDef(envId);
         scene.background = new THREE.Color(currentEnvDef.fogColor);
         scene.fog = new THREE.FogExp2(currentEnvDef.fogColor, 0.0135);
-        builtEnv = buildEnvironment(currentEnvDef, maxAniso, save.settings.graphicsQuality, save.settings.weatherEffects);
+        builtEnv = buildEnvironment(currentEnvDef, maxAniso, save.settings.graphicsQuality, save.settings.weatherEffects, layoutVariant);
         scene.add(builtEnv.group);
 
         const skin = SKINS.find((s) => s.id === save.equippedSkin) || SKINS[0];
@@ -1364,7 +1621,7 @@
         activeWeapon = wId;
       }
 
-      loadEnvironmentAndPlayer(selectedEnvId);
+      loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant);
       if (!isSoftwareGl) renderer.compile(scene, camera);
 
       function showToast(msg) { toastMessage = msg; toastTimer = 2.6; }
@@ -1428,7 +1685,8 @@
         let x = THREE.MathUtils.clamp(px + Math.cos(ang) * dist, -40, 40);
         let z = THREE.MathUtils.clamp(pz + Math.sin(ang) * dist, -40, 40);
         if (Math.hypot(x - px, z - pz) < 12) { x = Math.cos(ang) * 30; z = Math.sin(ang) * 30; }
-        const mult = currentEnvDef.difficultyMultiplier * (1 + (wave - 1) * 0.14 + (pHp / pMaxHp > 0.7 ? 0.08 : 0)) * (selectedMode === 'practice' ? 0.65 : 1);
+        const lvlMult = selectedMode === 'story' ? currentLevelDef.difficultyScale : 1;
+        const mult = currentEnvDef.difficultyMultiplier * lvlMult * (1 + (wave - 1) * 0.14 + (pHp / pMaxHp > 0.7 ? 0.08 : 0)) * (selectedMode === 'practice' ? 0.65 : 1);
         const rig = createEnemyRig(archetype, currentEnvDef.primaryColor, currentEnvDef.secondaryColor);
         rig.group.position.set(x, 0, z); scene.add(rig.group);
         const bHp = archetype === 'boss' ? 780 : archetype === 'bruiser' ? 145 : archetype === 'shooter' ? 65 : 52;
@@ -1436,7 +1694,7 @@
         const bDmg = archetype === 'boss' ? 22 : archetype === 'bruiser' ? 18 : archetype === 'shooter' ? 12 : 11;
         enemies.push({
           id: nextEntityId++, archetype, rig, x, z, hp: Math.round(bHp * mult), maxHp: Math.round(bHp * mult),
-          speed: bSpd * (0.95 + Math.min(0.25, wave * 0.02)), damage: Math.round(bDmg * currentEnvDef.difficultyMultiplier),
+          speed: bSpd * (0.95 + Math.min(0.25, wave * 0.02)), damage: Math.round(bDmg * currentEnvDef.difficultyMultiplier * lvlMult),
           radius: archetype === 'boss' ? 2.2 : archetype === 'bruiser' ? 1.25 : 0.85,
           attackCooldown: 1 + Math.random() * 0.8, windupTimer: 0, hitFlashTimer: 0, stunTimer: 0, bossPhase: 1, bossPatternIndex: 0, animTime: Math.random() * 6
         });
@@ -1448,9 +1706,18 @@
           waveSpawnRemaining = 2; spawnEnemy('boss'); sound.boss = true; addShake(0.4);
           showToast(`BOSS CHALLENGE: ${currentEnvDef.bossName}`); return;
         }
-        if (selectedMode === 'story' && n === 4) {
-          waveSpawnRemaining = 3; spawnEnemy('boss'); sound.boss = true; addShake(0.4);
-          showToast(`SECTOR BOSS INBOUND: ${currentEnvDef.bossName}`); return;
+        if (selectedMode === 'story') {
+          if (currentLevelDef.hasBoss && n >= currentLevelDef.waves) {
+            waveSpawnRemaining = 3; spawnEnemy('boss'); sound.boss = true; addShake(0.4);
+            showToast(`CITADEL BOSS INBOUND: ${currentEnvDef.bossName}`); return;
+          }
+          if (currentLevelDef.miniBossWave && n === currentLevelDef.miniBossWave) {
+            spawnEnemy('bruiser'); spawnEnemy('bruiser');
+            waveSpawnRemaining = 5 + n * 2; waveSpawnTimer = 0.3;
+            showToast(`LV.${currentLevelDef.levelNumber} FINAL WAVE: HEAVY SQUADRON`); return;
+          }
+          waveSpawnRemaining = 4 + n * 2 + currentLevelDef.levelNumber * 2;
+          waveSpawnTimer = 0.25; showToast(`LV.${currentLevelDef.levelNumber} · WAVE ${n}/${currentLevelDef.waves}`); return;
         }
         if (selectedMode === 'endless' && n % 5 === 0) {
           waveSpawnRemaining = 4 + Math.floor(n * 0.8); spawnEnemy('boss'); sound.boss = true; addShake(0.4);
@@ -1526,6 +1793,24 @@
         }
       }
 
+      function detonateBarrel(b) {
+        if (!b.active) return;
+        b.active = false;
+        if (builtEnv) builtEnv.group.remove(b.mesh);
+        sound.explode(true); addShake(0.48);
+        spawnRing(b.x, b.z, 6.8, 0xf97316); spawnBurst(b.x, 1.1, b.z, 0xf97316, 22, 12);
+        const blastDmg = Math.round(115 * currentEnvDef.difficultyMultiplier);
+        for (let k = enemies.length - 1; k >= 0; k--) {
+          const e = enemies[k];
+          if (Math.hypot(b.x - e.x, b.z - e.z) <= 6.8 + e.radius) damageEnemy(e, blastDmg, true);
+        }
+        if (builtEnv && builtEnv.barrels) {
+          for (const ob of builtEnv.barrels) {
+            if (ob.active && Math.hypot(b.x - ob.x, b.z - ob.z) <= 6.5) detonateBarrel(ob);
+          }
+        }
+      }
+
       function fireActiveWeapon() {
         const def = getWeaponDef(activeWeapon);
         const wLv = save.weaponLevels[activeWeapon] || 1, opt = save.skills.precision_optics || 0;
@@ -1553,19 +1838,25 @@
               }
             }
           }
+          if (builtEnv && builtEnv.barrels) {
+            for (const b of builtEnv.barrels) {
+              if (b.active && Math.hypot(b.x - px, b.z - pz) <= def.range + b.radius) { detonateBarrel(b); hitAny = true; }
+            }
+          }
           if (hitAny) { hitstopTimer = 0.035; addShake(0.18); }
           return;
         }
 
-        const mx = px + Math.sin(pYaw) * 1.1, mz = pz + Math.cos(pYaw) * 1.1;
-        muzzleLight.color.copy(col); muzzleLight.position.set(mx, 1.3, mz); muzzleLight.intensity = 4.5;
+        recoilKick = Math.min(0.14, recoilKick + 0.09);
+        const mx = px + Math.sin(pYaw) * 1.15, mz = pz + Math.cos(pYaw) * 1.15;
+        muzzleLight.color.copy(col); muzzleLight.position.set(mx, 1.35, mz); muzzleLight.intensity = 4.5;
         const pMat = new THREE.MeshBasicMaterial({ color: col });
         for (let i = 0; i < def.pelletCount; i++) {
           const yaw = pYaw + (Math.random() - 0.5) * def.spreadRad, crit = Math.random() < critCh;
           const dmg = Math.round(def.damage * dmgMult * (crit ? 1.75 : 1));
           const m = new THREE.Mesh(projGeo, pMat); m.scale.setScalar(def.isExplosive ? 1.8 : def.isPiercing ? 1.2 : 0.95);
-          m.position.set(mx, 1.15, mz); scene.add(m);
-          projectiles.push({ mesh: m, x: mx, y: 1.15, z: mz, vx: Math.sin(yaw) * def.projectileSpeed, vy: 0, vz: Math.cos(yaw) * def.projectileSpeed, damage: dmg, isPlayer: true, isCrit: crit, isExplosive: def.isExplosive, isPiercing: def.isPiercing, life: def.range / def.projectileSpeed, hitIds: new Set() });
+          m.position.set(mx, 1.22, mz); scene.add(m);
+          projectiles.push({ mesh: m, x: mx, y: 1.22, z: mz, vx: Math.sin(yaw) * def.projectileSpeed, vy: 0, vz: Math.cos(yaw) * def.projectileSpeed, damage: dmg, isPlayer: true, isCrit: crit, isExplosive: def.isExplosive, isPiercing: def.isPiercing, life: def.range / def.projectileSpeed, hitIds: new Set() });
         }
       }
 
@@ -1611,7 +1902,10 @@
         if (engineState !== 'playing') return;
         engineState = 'paused'; heldKeys.clear(); mouseDown = false; sound.stopMusic();
         if (victory) sound.victory();
-        const finalCoins = coinsEarned + (victory ? 120 : 0), finalGems = diamondsEarned + (victory ? 4 : 0), finalXp = xpEarned + (victory ? 100 : 25);
+        const lvlClearCoins = victory && selectedMode === 'story' ? currentLevelDef.rewardCoins : victory ? 120 : 0;
+        const lvlClearGems = victory && selectedMode === 'story' ? currentLevelDef.rewardDiamonds : victory ? 4 : 0;
+        const lvlClearXp = victory && selectedMode === 'story' ? currentLevelDef.rewardXp : victory ? 100 : 25;
+        const finalCoins = coinsEarned + lvlClearCoins, finalGems = diamondsEarned + lvlClearGems, finalXp = xpEarned + lvlClearXp;
 
         save.coins += finalCoins; save.diamonds += finalGems;
         save.stats.totalKills += kills; save.stats.totalBosses += bossesDefeated; save.stats.totalCoins += finalCoins;
@@ -1626,13 +1920,26 @@
         const addM = (metric, d) => MISSIONS.forEach((m) => { if (m.metric === metric) save.missionProgress[m.id] = (save.missionProgress[m.id] || 0) + d; });
         addM('kills', kills); addM('bosses', bossesDefeated); addM('coins', finalCoins); addM('boxes', boxesOpened); addM('waves', Math.max(0, wave - (victory ? 0 : 1))); addM('crits', critsLanded);
 
-        let newlyUnlockedChapter = null;
+        let newlyUnlockedChapter = null, newlyUnlockedLevel = null, starsEarned = 0;
         if (victory && selectedMode === 'story') {
-          if (!save.completedChapters.includes(selectedEnvId)) save.completedChapters.push(selectedEnvId);
-          const idx = ENVIRONMENTS.findIndex((e) => e.id === selectedEnvId);
-          if (idx >= 0 && idx + 1 < ENVIRONMENTS.length) {
-            const nxt = ENVIRONMENTS[idx + 1].id;
-            if (!save.unlockedEnvironments.includes(nxt)) { save.unlockedEnvironments.push(nxt); newlyUnlockedChapter = nxt; }
+          const hpRatio = pHp / pMaxHp;
+          starsEarned = hpRatio >= 0.72 ? 3 : hpRatio >= 0.38 ? 2 : 1;
+          save.levelStars[selectedLevelId] = Math.max(save.levelStars[selectedLevelId] || 0, starsEarned);
+          if (!save.completedLevels.includes(selectedLevelId)) save.completedLevels.push(selectedLevelId);
+
+          if (currentLevelDef.levelNumber < 3) {
+            const nxtLvlId = `${selectedEnvId}_${currentLevelDef.levelNumber + 1}`;
+            if (!save.unlockedLevels.includes(nxtLvlId)) save.unlockedLevels.push(nxtLvlId);
+            newlyUnlockedLevel = nxtLvlId;
+          } else {
+            if (!save.completedChapters.includes(selectedEnvId)) save.completedChapters.push(selectedEnvId);
+            const idx = ENVIRONMENTS.findIndex((e) => e.id === selectedEnvId);
+            if (idx >= 0 && idx + 1 < ENVIRONMENTS.length) {
+              const nxtEnv = ENVIRONMENTS[idx + 1].id, nxtLvl = `${nxtEnv}_1`;
+              if (!save.unlockedEnvironments.includes(nxtEnv)) { save.unlockedEnvironments.push(nxtEnv); newlyUnlockedChapter = nxtEnv; }
+              if (!save.unlockedLevels.includes(nxtLvl)) save.unlockedLevels.push(nxtLvl);
+              newlyUnlockedLevel = nxtLvl;
+            }
           }
         }
         addXp(save, finalXp);
@@ -1643,22 +1950,32 @@
         }
         persistSave(save);
 
-        runSummary = { victory, mode: selectedMode, environment: selectedEnvId, score, wave, kills, coinsEarned: finalCoins, diamondsEarned: finalGems, xpEarned: finalXp, boxesOpened, newlyUnlockedChapter };
+        runSummary = {
+          victory, mode: selectedMode, environment: selectedEnvId, levelId: selectedLevelId,
+          levelTitle: currentLevelDef.title, levelNumber: currentLevelDef.levelNumber, starsEarned,
+          score, wave, kills, coinsEarned: finalCoins, diamondsEarned: finalGems, xpEarned: finalXp,
+          boxesOpened, newlyUnlockedChapter, newlyUnlockedLevel
+        };
         renderEndRunModal();
       }
 
-      function startRun(envId, mode) {
+      function startRun(envId, mode, levelId = null) {
         selectedEnvId = envId; selectedMode = mode;
-        const unlocked = save.unlockedEnvironments.includes(envId) || mode === 'practice';
+        const envLevels = getLevelsForEnv(envId);
+        if (levelId) selectedLevelId = levelId;
+        else if (!selectedLevelId.startsWith(envId)) selectedLevelId = envLevels[0].id;
+        currentLevelDef = getLevelDef(selectedLevelId);
+
+        const unlocked = mode === 'practice' || (mode === 'story' ? save.unlockedLevels.includes(selectedLevelId) : save.unlockedEnvironments.includes(envId));
         if (!unlocked) return;
         sound.ensure();
         clearDynamicEntities();
-        loadEnvironmentAndPlayer(envId);
+        loadEnvironmentAndPlayer(envId, mode === 'story' ? currentLevelDef.layoutVariant : 1);
 
         pMaxHp = 120 + (save.skills.vitality_core || 0) * 25; pHp = pMaxHp;
         pMaxEnergy = 100 + (save.skills.energy_reactor || 0) * 15; pEnergy = pMaxEnergy; pShield = 0;
         px = 0; py = 0; pz = 0; pvy = 0; pYaw = 0; pGrounded = true;
-        dashTimer = 0; dashCooldown = 0; invulnTimer = 0.6; fireCooldown = 0; meleeAnimTimer = 0; damageBoostTimer = 0;
+        dashTimer = 0; dashCooldown = 0; invulnTimer = 0.6; fireCooldown = 0; recoilKick = 0; meleeAnimTimer = 0; damageBoostTimer = 0;
         overdriveTimer = 0; overdriveCooldown = 0; empCooldown = 0; aegisCooldown = 0;
         wave = 1; kills = 0; bossesDefeated = 0; score = 0; combo = 0; comboTimer = 0;
         coinsEarned = 0; diamondsEarned = 0; xpEarned = 0; boxesOpened = 0; critsLanded = 0;
@@ -1666,7 +1983,7 @@
         spawnWorldCollectibles(); beginWave(1);
 
         engineState = 'playing'; screenMode = 'playing'; isPaused = false; runSummary = null;
-        sound.startMusic(envId, mode === 'boss_challenge');
+        sound.startMusic(envId, mode === 'boss_challenge' || (mode === 'story' && currentLevelDef.hasBoss));
         updateScreenVisibility();
       }
 
@@ -1687,28 +2004,68 @@
         renderWeaponHotbar();
       }
 
+      function renderStarsHtml(earned) {
+        let s = '';
+        for (let i = 1; i <= 3; i++) s += `<span class="${i <= earned ? 'star-lit' : 'star-dim'}">★</span>`;
+        return s;
+      }
+
       function renderTitleScreen() {
         const env = getEnvDef(selectedEnvId), xpNeed = xpForLevel(save.level);
+        const totalStars = Object.values(save.levelStars).reduce((a, b) => a + b, 0);
         $('ts-profile-label').textContent = `${save.playerName} · Rank ${save.level}`;
         $('ts-xp-fill').style.width = `${Math.min(100, (save.xp / xpNeed) * 100)}%`;
         $('ts-coins').textContent = `${save.coins} C`;
         $('ts-diamonds').textContent = `${save.diamonds} G`;
+        $('ts-stars').textContent = `${totalStars}/54 ★`;
         $('ts-sp-badge').textContent = save.skillPoints > 0 ? `+${save.skillPoints}` : '';
         $('btn-ts-mute').textContent = save.settings.muted ? 'Audio: Muted' : 'Audio: On';
         $('btn-hud-mute').textContent = save.settings.muted ? 'Unmute' : 'Mute';
 
-        $('ts-env-desc').textContent = env.description;
-        $('ts-env-meta').textContent = `${env.subtitle} · Boss: ${env.bossName} · Best: ${save.stats.bestScore.toLocaleString()}`;
+        const lvlRow = $('ts-level-row'); lvlRow.innerHTML = '';
+        const envLevels = getLevelsForEnv(selectedEnvId);
+        if (!envLevels.some((l) => l.id === selectedLevelId)) selectedLevelId = envLevels[0].id;
+        currentLevelDef = getLevelDef(selectedLevelId);
 
-        const unlocked = save.unlockedEnvironments.includes(selectedEnvId) || selectedMode === 'practice';
-        const btnDeploy = $('btn-deploy');
-        if (unlocked) {
-          btnDeploy.textContent = 'Deploy Now'; btnDeploy.className = 'btn-ui btn-primary'; btnDeploy.disabled = false;
-          $('ts-deploy-hint').textContent = 'Press Enter to start';
+        if (selectedMode === 'story') {
+          lvlRow.classList.remove('hidden');
+          envLevels.forEach((lv) => {
+            const unl = save.unlockedLevels.includes(lv.id);
+            const stars = save.levelStars[lv.id] || 0;
+            const btn = document.createElement('button');
+            btn.className = `level-pill ${lv.id === selectedLevelId ? 'active' : ''} ${unl ? '' : 'locked'}`;
+            btn.innerHTML = `<span>Lv.${lv.levelNumber} ${lv.title}</span><span style="letter-spacing:1px;">${unl ? renderStarsHtml(stars) : '🔒'}</span>`;
+            btn.onclick = () => {
+              selectedLevelId = lv.id;
+              if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId, lv.layoutVariant);
+              renderTitleScreen();
+            };
+            lvlRow.appendChild(btn);
+          });
+          $('ts-env-desc').textContent = currentLevelDef.objective;
+          $('ts-env-meta').textContent = `${env.subtitle} · Lv.${currentLevelDef.levelNumber} (${currentLevelDef.waves} Waves) · +${currentLevelDef.rewardCoins}C Clear Bonus`;
         } else {
+          lvlRow.classList.add('hidden');
+          $('ts-env-desc').textContent = env.description;
+          $('ts-env-meta').textContent = `${env.subtitle} · Boss: ${env.bossName} · Best: ${save.stats.bestScore.toLocaleString()}`;
+        }
+
+        const envUnlocked = save.unlockedEnvironments.includes(selectedEnvId);
+        const lvlUnlocked = save.unlockedLevels.includes(selectedLevelId);
+        const canDeploy = selectedMode === 'practice' || (selectedMode === 'story' ? (envUnlocked && lvlUnlocked) : envUnlocked);
+        const btnDeploy = $('btn-deploy');
+        if (canDeploy) {
+          btnDeploy.textContent = selectedMode === 'story' ? `Deploy Level ${currentLevelDef.levelNumber}` : 'Deploy Now';
+          btnDeploy.className = 'btn-ui btn-primary'; btnDeploy.disabled = false;
+          $('ts-deploy-hint').textContent = 'Press Enter to start';
+        } else if (!envUnlocked) {
           btnDeploy.textContent = `Unlock Sector (${env.unlockCostCoins} Coins)`;
           btnDeploy.className = 'btn-ui btn-purple'; btnDeploy.disabled = save.coins < env.unlockCostCoins;
           $('ts-deploy-hint').textContent = env.unlockRequirementText;
+        } else {
+          btnDeploy.textContent = `Complete Level ${currentLevelDef.levelNumber - 1} First`;
+          btnDeploy.className = 'btn-ui'; btnDeploy.disabled = true;
+          $('ts-deploy-hint').textContent = 'Clear previous level in this sector to unlock';
         }
 
         const envStrip = $('ts-env-strip'); envStrip.innerHTML = '';
@@ -1717,7 +2074,14 @@
           const unl = save.unlockedEnvironments.includes(e.id);
           btn.className = `env-pill ${e.id === selectedEnvId ? 'active' : ''}`;
           btn.innerHTML = `<span style="width:8px;height:8px;border-radius:2px;background:${e.primaryColor};display:inline-block;"></span><span>${e.chapterNumber}. ${e.name}</span>${unl ? '' : '<span style="color:#64748b;">(Locked)</span>'}`;
-          btn.onclick = () => { selectedEnvId = e.id; if (screenMode === 'title') loadEnvironmentAndPlayer(e.id); renderTitleScreen(); };
+          btn.onclick = () => {
+            selectedEnvId = e.id;
+            const lvls = getLevelsForEnv(e.id);
+            const highestUnl = [...lvls].reverse().find((l) => save.unlockedLevels.includes(l.id)) || lvls[0];
+            selectedLevelId = highestUnl.id;
+            if (screenMode === 'title') loadEnvironmentAndPlayer(e.id, highestUnl.layoutVariant);
+            renderTitleScreen();
+          };
           envStrip.appendChild(btn);
         });
 
@@ -1754,8 +2118,11 @@
         $('hud-kills-txt').textContent = `${kills} KILLS`;
 
         let obj = '';
-        if (selectedMode === 'story') obj = wave < 4 ? `Story Ch.${currentEnvDef.chapterNumber}: Clear Wave ${wave}/3` : `Defeat ${currentEnvDef.bossName}`;
-        else if (selectedMode === 'endless') obj = `Endless Survival · Wave ${wave}`;
+        if (selectedMode === 'story') {
+          obj = currentLevelDef.hasBoss && wave >= currentLevelDef.waves
+            ? `Lv.${currentLevelDef.levelNumber} Boss: ${currentEnvDef.bossName}`
+            : `Ch.${currentEnvDef.chapterNumber} Lv.${currentLevelDef.levelNumber} · ${currentLevelDef.title} (${wave}/${currentLevelDef.waves})`;
+        } else if (selectedMode === 'endless') obj = `Endless Survival · Wave ${wave}`;
         else if (selectedMode === 'boss_challenge') obj = `Boss Showdown: ${currentEnvDef.bossName}`;
         else if (selectedMode === 'time_attack') obj = 'Time Attack Blitz · Maximize Eliminations';
         else obj = 'Practice Arena · Free Combat Training';
@@ -1820,6 +2187,19 @@
         minimapCtx.strokeStyle = 'rgba(6,182,212,0.2)'; minimapCtx.lineWidth = 1;
         minimapCtx.beginPath(); minimapCtx.arc(half, half, half * 0.45, 0, Math.PI * 2); minimapCtx.arc(half, half, half * 0.8, 0, Math.PI * 2);
         minimapCtx.moveTo(half, 0); minimapCtx.lineTo(half, sz); minimapCtx.moveTo(0, half); minimapCtx.lineTo(sz, half); minimapCtx.stroke();
+        if (builtEnv && builtEnv.pads) {
+          for (const pd of builtEnv.pads) {
+            minimapCtx.fillStyle = pd.cooldown <= 0 ? (pd.kind === 'heal' ? '#10b981' : '#06b6d4') : '#334155';
+            minimapCtx.beginPath(); minimapCtx.arc(half + (pd.x - px) * sc, half + (pd.z - pz) * sc, 3.2, 0, Math.PI * 2); minimapCtx.fill();
+          }
+        }
+        if (builtEnv && builtEnv.barrels) {
+          for (const b of builtEnv.barrels) {
+            if (!b.active) continue;
+            minimapCtx.fillStyle = '#f97316';
+            minimapCtx.fillRect(half + (b.x - px) * sc - 2, half + (b.z - pz) * sc - 2, 4, 4);
+          }
+        }
         for (const pk of pickups) {
           if (pk.kind === 'mystery_box') { minimapCtx.fillStyle = '#a855f7'; minimapCtx.fillRect(half + (pk.x - px) * sc - 3, half + (pk.z - pz) * sc - 3, 6, 6); }
           else if (pk.kind === 'relic') { minimapCtx.fillStyle = '#22d3ee'; minimapCtx.beginPath(); minimapCtx.arc(half + (pk.x - px) * sc, half + (pk.z - pz) * sc, 3, 0, Math.PI * 2); minimapCtx.fill(); }
@@ -1873,7 +2253,7 @@
               WEAPON_COLORS.forEach((c) => {
                 const sb = document.createElement('button');
                 sb.className = `swatch ${col === c.hex ? 'active' : ''}`; sb.style.background = c.hex; sb.title = c.name;
-                sb.onclick = () => { save.weaponColorAccent[w.id] = c.hex; persistSave(save); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId); renderHangar(); };
+                sb.onclick = () => { save.weaponColorAccent[w.id] = c.hex; persistSave(save); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderHangar(); };
                 swWrap.appendChild(sb);
               });
             }
@@ -1882,12 +2262,12 @@
               const b = document.createElement('button'); b.className = 'btn-ui btn-purple'; b.style.width = '100%';
               b.disabled = save.coins < w.unlockCostCoins || save.diamonds < w.unlockCostDiamonds;
               b.textContent = `Unlock (${w.unlockCostCoins}C${w.unlockCostDiamonds > 0 ? ` + ${w.unlockCostDiamonds}G` : ''})`;
-              b.onclick = () => { save.coins -= w.unlockCostCoins; save.diamonds -= w.unlockCostDiamonds; save.unlockedWeapons.push(w.id); save.equippedWeapon = w.id; persistSave(save); sound.pickup('box'); loadEnvironmentAndPlayer(selectedEnvId); renderHangar(); renderTitleScreen(); };
+              b.onclick = () => { save.coins -= w.unlockCostCoins; save.diamonds -= w.unlockCostDiamonds; save.unlockedWeapons.push(w.id); save.equippedWeapon = w.id; persistSave(save); sound.pickup('box'); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderHangar(); renderTitleScreen(); };
               acts.appendChild(b);
             } else {
               const eb = document.createElement('button'); eb.className = 'btn-ui btn-primary'; eb.style.flex = '1'; eb.style.padding = '8px'; eb.style.fontSize = '12px';
               eb.disabled = eq; eb.textContent = eq ? 'Equipped' : 'Equip';
-              eb.onclick = () => { save.equippedWeapon = w.id; persistSave(save); loadEnvironmentAndPlayer(selectedEnvId); renderHangar(); };
+              eb.onclick = () => { save.equippedWeapon = w.id; persistSave(save); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderHangar(); };
               const ub = document.createElement('button'); ub.className = 'btn-ui font-mono-num'; ub.style.fontSize = '12px';
               ub.disabled = lv >= 8 || save.coins < upgCost; ub.textContent = lv >= 8 ? 'Max Rank' : `Upgrade (${upgCost}C)`;
               ub.onclick = () => { save.coins -= upgCost; save.weaponLevels[w.id] = lv + 1; persistSave(save); sound.pickup('diamond'); renderHangar(); renderTitleScreen(); };
@@ -1904,10 +2284,10 @@
             if (!owned) {
               b.className = 'btn-ui btn-purple'; b.disabled = save.coins < s.unlockCostCoins || save.diamonds < s.unlockCostDiamonds;
               b.textContent = `Unlock (${s.unlockCostCoins}C + ${s.unlockCostDiamonds}G)`;
-              b.onclick = () => { save.coins -= s.unlockCostCoins; save.diamonds -= s.unlockCostDiamonds; save.unlockedSkins.push(s.id); save.equippedSkin = s.id; persistSave(save); sound.pickup('box'); loadEnvironmentAndPlayer(selectedEnvId); renderHangar(); renderTitleScreen(); };
+              b.onclick = () => { save.coins -= s.unlockCostCoins; save.diamonds -= s.unlockCostDiamonds; save.unlockedSkins.push(s.id); save.equippedSkin = s.id; persistSave(save); sound.pickup('box'); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderHangar(); renderTitleScreen(); };
             } else {
               b.className = 'btn-ui btn-primary'; b.style.padding = '8px'; b.style.fontSize = '12px'; b.disabled = eq; b.textContent = eq ? 'Equipped' : 'Equip Exo-Suit';
-              b.onclick = () => { save.equippedSkin = s.id; persistSave(save); loadEnvironmentAndPlayer(selectedEnvId); renderHangar(); };
+              b.onclick = () => { save.equippedSkin = s.id; persistSave(save); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderHangar(); };
             }
             card.querySelector('.act-row').appendChild(b);
             grid.appendChild(card);
@@ -1947,8 +2327,12 @@
         } else if (missionsTab === 'story') {
           ENVIRONMENTS.forEach((e) => {
             const cl = save.completedChapters.includes(e.id), unl = save.unlockedEnvironments.includes(e.id);
+            const lvlBadges = getLevelsForEnv(e.id).map((lv) => {
+              const lUnl = save.unlockedLevels.includes(lv.id), st = save.levelStars[lv.id] || 0;
+              return `<span style="padding:3px 8px;border-radius:6px;background:rgba(15,23,42,0.85);border:1px solid #1e293b;font-size:11px;">Lv.${lv.levelNumber} ${lv.title}: ${lUnl ? renderStarsHtml(st) : '🔒'}</span>`;
+            }).join('');
             const card = document.createElement('div'); card.className = 'card-item'; card.style.marginBottom = '10px';
-            card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><strong class="font-display">Chapter ${e.chapterNumber}: ${e.name}</strong><span style="font-size:12px;font-weight:600;color:${cl ? '#34d399' : unl ? '#67e8f9' : '#64748b'};">${cl ? 'Completed' : unl ? 'Active Sector' : 'Locked'}</span></div><p style="font-size:12px;color:#cbd5e1;margin:0;">${e.storyLog}</p>${cl ? `<div style="padding:10px;border-radius:8px;background:rgba(88,28,135,0.28);border:1px solid rgba(168,85,247,0.35);font-size:12px;color:#e9d5ff;"><strong>Mystery Decoded: </strong>${e.mysteryEnding}</div>` : `<div style="font-size:12px;color:#64748b;">Defeat ${e.bossName} in Story Mode to reveal the sector mystery ending.</div>`}`;
+            card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><strong class="font-display">Chapter ${e.chapterNumber}: ${e.name}</strong><span style="font-size:12px;font-weight:600;color:${cl ? '#34d399' : unl ? '#67e8f9' : '#64748b'};">${cl ? 'Completed' : unl ? 'Active Sector' : 'Locked'}</span></div><div style="display:flex;flex-wrap:wrap;gap:6px;">${lvlBadges}</div><p style="font-size:12px;color:#cbd5e1;margin:0;">${e.storyLog}</p>${cl ? `<div style="padding:10px;border-radius:8px;background:rgba(88,28,135,0.28);border:1px solid rgba(168,85,247,0.35);font-size:12px;color:#e9d5ff;"><strong>Mystery Decoded: </strong>${e.mysteryEnding}</div>` : `<div style="font-size:12px;color:#64748b;">Clear Level 3 &amp; defeat ${e.bossName} in Story Levels to reveal the sector mystery ending.</div>`}`;
             body.appendChild(card);
           });
         } else if (missionsTab === 'achievements') {
@@ -2007,10 +2391,10 @@
           </div>`;
 
         $('set-name').oninput = (e) => { save.playerName = e.target.value || 'Survivor-01'; persistSave(save); renderTitleScreen(); };
-        body.querySelectorAll('[data-gq]').forEach((b) => { b.onclick = () => { save.settings.graphicsQuality = b.getAttribute('data-gq'); persistSave(save); applyRendererQuality(); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId); renderSettings(); }; });
+        body.querySelectorAll('[data-gq]').forEach((b) => { b.onclick = () => { save.settings.graphicsQuality = b.getAttribute('data-gq'); persistSave(save); applyRendererQuality(); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderSettings(); }; });
         body.querySelectorAll('[data-tod]').forEach((b) => { b.onclick = () => { save.settings.timeOfDay = b.getAttribute('data-tod'); persistSave(save); renderSettings(); }; });
         body.querySelectorAll('[data-mc]').forEach((b) => { b.onclick = () => { save.settings.mobileControls = b.getAttribute('data-mc'); persistSave(save); updateScreenVisibility(); renderSettings(); }; });
-        $('set-weather').onclick = () => { save.settings.weatherEffects = !save.settings.weatherEffects; persistSave(save); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId); renderSettings(); };
+        $('set-weather').onclick = () => { save.settings.weatherEffects = !save.settings.weatherEffects; persistSave(save); if (screenMode === 'title') loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); renderSettings(); };
         $('set-shake').onclick = () => { save.settings.cameraShake = !save.settings.cameraShake; persistSave(save); renderSettings(); };
         $('set-mvol').oninput = (e) => { save.settings.musicVolume = Number(e.target.value); persistSave(save); sound.setSettings(save.settings.musicVolume, save.settings.sfxVolume, save.settings.muted); renderSettings(); };
         $('set-svol').oninput = (e) => { save.settings.sfxVolume = Number(e.target.value); persistSave(save); sound.setSettings(save.settings.musicVolume, save.settings.sfxVolume, save.settings.muted); renderSettings(); };
@@ -2019,10 +2403,16 @@
       function renderEndRunModal() {
         const env = getEnvDef(runSummary.environment), box = $('endrun-box');
         $('modal-endrun').classList.remove('hidden');
+        const starsHtml = runSummary.victory && runSummary.mode === 'story'
+          ? `<div style="font-size:24px;letter-spacing:4px;margin-top:4px;">${renderStarsHtml(runSummary.starsEarned)}</div>` : '';
+        const headline = runSummary.victory
+          ? (runSummary.mode === 'story' ? `Level ${runSummary.levelNumber} Cleared` : 'Sector Secured')
+          : 'Survivor Down';
         box.innerHTML = `
           <div style="text-align:center;">
-            <h2 class="font-display" style="margin:0;font-size:26px;color:${runSummary.victory ? '#fcd34d' : '#fda4af'};">${runSummary.victory ? 'Sector Secured' : 'Survivor Down'}</h2>
-            <div style="font-size:12px;color:#94a3b8;margin-top:4px;">${env.name} · ${runSummary.mode.replace('_', ' ').toUpperCase()}</div>
+            <h2 class="font-display" style="margin:0;font-size:26px;color:${runSummary.victory ? '#fcd34d' : '#fda4af'};">${headline}</h2>
+            ${starsHtml}
+            <div style="font-size:12px;color:#94a3b8;margin-top:4px;">${env.name}${runSummary.mode === 'story' ? ` · Lv.${runSummary.levelNumber} ${runSummary.levelTitle}` : ''} · ${runSummary.mode.replace('_', ' ').toUpperCase()}</div>
           </div>
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;">
             <div class="card-item" style="padding:10px;"><div style="font-size:11px;color:#94a3b8;">Score</div><div class="font-mono-num" style="font-weight:700">${runSummary.score.toLocaleString()}</div></div>
@@ -2035,27 +2425,36 @@
             <span style="color:#38bdf8">+${runSummary.diamondsEarned} Gems</span>
             <span style="color:#34d399">+${runSummary.xpEarned} XP</span>
           </div>
-          ${runSummary.victory && runSummary.mode === 'story' ? `<div style="padding:12px;border-radius:8px;background:rgba(88,28,135,0.32);border:1px solid rgba(168,85,247,0.4);font-size:12px;color:#e9d5ff;line-height:1.5;"><strong>Mystery Log Decoded: </strong>${env.mysteryEnding}</div>` : ''}
+          ${runSummary.victory && runSummary.mode === 'story' && runSummary.levelNumber === 3 ? `<div style="padding:12px;border-radius:8px;background:rgba(88,28,135,0.32);border:1px solid rgba(168,85,247,0.4);font-size:12px;color:#e9d5ff;line-height:1.5;"><strong>Mystery Log Decoded: </strong>${env.mysteryEnding}</div>` : ''}
           <div id="endrun-acts" style="display:flex;gap:8px;"></div>`;
         const acts = $('endrun-acts');
-        if (runSummary.newlyUnlockedChapter) {
-          const nb = document.createElement('button'); nb.className = 'btn-ui btn-purple'; nb.style.flex = '1'; nb.textContent = 'Next Sector';
-          nb.onclick = () => startRun(runSummary.newlyUnlockedChapter, selectedMode); acts.appendChild(nb);
+        if (runSummary.newlyUnlockedLevel) {
+          const nl = getLevelDef(runSummary.newlyUnlockedLevel);
+          const nb = document.createElement('button'); nb.className = 'btn-ui btn-purple'; nb.style.flex = '1';
+          nb.textContent = runSummary.newlyUnlockedChapter ? `Next Sector (Lv.1)` : `Next: Lv.${nl.levelNumber}`;
+          nb.onclick = () => startRun(nl.envId, selectedMode, nl.id); acts.appendChild(nb);
         }
         const rb = document.createElement('button'); rb.className = 'btn-ui btn-primary'; rb.style.flex = '1'; rb.textContent = 'Deploy Again';
-        rb.onclick = () => startRun(selectedEnvId, selectedMode); acts.appendChild(rb);
+        rb.onclick = () => startRun(selectedEnvId, selectedMode, selectedLevelId); acts.appendChild(rb);
         const bb = document.createElement('button'); bb.className = 'btn-ui'; bb.textContent = 'Base';
-        bb.onclick = () => { screenMode = 'title'; engineState = 'attract'; runSummary = null; clearDynamicEntities(); loadEnvironmentAndPlayer(selectedEnvId); updateScreenVisibility(); };
+        bb.onclick = () => { screenMode = 'title'; engineState = 'attract'; runSummary = null; clearDynamicEntities(); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); updateScreenVisibility(); };
         acts.appendChild(bb);
       }
 
       // Wire UI Button Listeners
       $('btn-deploy').onclick = () => {
-        if (save.unlockedEnvironments.includes(selectedEnvId) || selectedMode === 'practice') startRun(selectedEnvId, selectedMode);
-        else {
+        const envUnlocked = save.unlockedEnvironments.includes(selectedEnvId);
+        if (!envUnlocked && selectedMode !== 'practice') {
           const e = getEnvDef(selectedEnvId);
-          if (save.coins >= e.unlockCostCoins) { save.coins -= e.unlockCostCoins; save.unlockedEnvironments.push(selectedEnvId); persistSave(save); sound.pickup('box'); renderTitleScreen(); }
+          if (save.coins >= e.unlockCostCoins) {
+            save.coins -= e.unlockCostCoins; save.unlockedEnvironments.push(selectedEnvId);
+            if (!save.unlockedLevels.includes(`${selectedEnvId}_1`)) save.unlockedLevels.push(`${selectedEnvId}_1`);
+            selectedLevelId = `${selectedEnvId}_1`;
+            persistSave(save); sound.pickup('box'); renderTitleScreen();
+          }
+          return;
         }
+        startRun(selectedEnvId, selectedMode, selectedLevelId);
       };
       const toggleMute = () => { save.settings.muted = !save.settings.muted; persistSave(save); sound.setSettings(save.settings.musicVolume, save.settings.sfxVolume, save.settings.muted); renderTitleScreen(); };
       $('btn-ts-mute').onclick = toggleMute; $('btn-hud-mute').onclick = toggleMute;
@@ -2074,8 +2473,8 @@
 
       $('btn-hud-pause').onclick = () => { isPaused = true; engineState = 'paused'; updateScreenVisibility(); };
       $('btn-pause-resume').onclick = () => { isPaused = false; engineState = 'playing'; updateScreenVisibility(); };
-      $('btn-pause-restart').onclick = () => startRun(selectedEnvId, selectedMode);
-      $('btn-pause-exit').onclick = () => { isPaused = false; screenMode = 'title'; engineState = 'attract'; sound.stopMusic(); clearDynamicEntities(); loadEnvironmentAndPlayer(selectedEnvId); updateScreenVisibility(); };
+      $('btn-pause-restart').onclick = () => startRun(selectedEnvId, selectedMode, selectedLevelId);
+      $('btn-pause-exit').onclick = () => { isPaused = false; screenMode = 'title'; engineState = 'attract'; sound.stopMusic(); clearDynamicEntities(); loadEnvironmentAndPlayer(selectedEnvId, getLevelDef(selectedLevelId).layoutVariant); updateScreenVisibility(); };
 
       $('ab-dash').onclick = triggerDash;
       $('ab-emp').onclick = () => triggerAbility('emp');
@@ -2198,28 +2597,51 @@
 
         if (playerRig) {
           playerRig.group.position.set(px, py, pz); playerRig.group.rotation.y = pYaw;
+          recoilKick = THREE.MathUtils.damp(recoilKick, 0, 18, dt);
+          playerRig.weaponMount.position.z = 0.12 - recoilKick;
           if (moving && pGrounded && dashTimer <= 0) {
             walkAnimTime += dt * (sprinting ? 14 : 10); footstepTimer -= dt;
             if (footstepTimer <= 0) { sound.footstep(sprinting); footstepTimer = sprinting ? 0.24 : 0.34; }
             const sw = Math.sin(walkAnimTime) * 0.65;
-            playerRig.leftLeg.rotation.x = sw; playerRig.rightLeg.rotation.x = -sw; playerRig.leftArm.rotation.x = -sw * 0.5;
+            playerRig.leftLeg.rotation.x = sw; playerRig.rightLeg.rotation.x = -sw;
+            playerRig.leftArm.rotation.x = -0.35 - sw * 0.32;
             playerRig.bodyPivot.position.y = Math.abs(Math.cos(walkAnimTime)) * 0.08;
+            playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(playerRig.bodyPivot.rotation.x, sprinting ? 0.16 : 0.08, 10, dt);
           } else {
             playerRig.leftLeg.rotation.x = THREE.MathUtils.damp(playerRig.leftLeg.rotation.x, 0, 12, dt);
             playerRig.rightLeg.rotation.x = THREE.MathUtils.damp(playerRig.rightLeg.rotation.x, 0, 12, dt);
-            playerRig.leftArm.rotation.x = THREE.MathUtils.damp(playerRig.leftArm.rotation.x, 0, 12, dt);
+            playerRig.leftArm.rotation.x = THREE.MathUtils.damp(playerRig.leftArm.rotation.x, -0.3, 12, dt);
             playerRig.bodyPivot.position.y = THREE.MathUtils.damp(playerRig.bodyPivot.position.y, 0, 10, dt);
+            playerRig.bodyPivot.rotation.x = THREE.MathUtils.damp(playerRig.bodyPivot.rotation.x, 0, 10, dt);
           }
           if (meleeAnimTimer > 0) {
             playerRig.rightArm.rotation.x = -Math.PI * 0.45; playerRig.rightArm.rotation.y = THREE.MathUtils.lerp(-1.2, 1.3, 1 - meleeAnimTimer / 0.22);
           } else {
-            playerRig.rightArm.rotation.x = THREE.MathUtils.damp(playerRig.rightArm.rotation.x, -Math.PI * 0.42, 14, dt);
+            playerRig.rightArm.rotation.x = THREE.MathUtils.damp(playerRig.rightArm.rotation.x, -Math.PI * 0.42 + recoilKick * 1.4, 14, dt);
             playerRig.rightArm.rotation.y = THREE.MathUtils.damp(playerRig.rightArm.rotation.y, 0, 14, dt);
           }
           playerRig.thrusterGlow.visible = dashTimer > 0 || sprinting;
           playerRig.shieldDome.visible = pShield > 0; if (pShield > 0) playerRig.shieldDome.rotation.y += dt * 1.2;
           playerRig.overdriveRing.visible = overdriveTimer > 0; if (overdriveTimer > 0) playerRig.overdriveRing.rotation.z += dt * 2.5;
           playerRig.contactShadow.scale.setScalar(Math.max(0.55, 1 - py * 0.14));
+        }
+
+        // Tactical Floor Pads (Heal & Energy Stations)
+        if (builtEnv && builtEnv.pads) {
+          for (const pd of builtEnv.pads) {
+            if (pd.cooldown > 0) { pd.cooldown = Math.max(0, pd.cooldown - dt); pd.ringMat.emissiveIntensity = 0.25; }
+            else {
+              pd.ringMat.emissiveIntensity = 1.6 + Math.sin(runElapsed * 4) * 0.4;
+              if (Math.hypot(px - pd.x, pz - pd.z) < 1.85) {
+                if (pd.kind === 'heal' && pHp < pMaxHp) {
+                  const heal = Math.round(pMaxHp * 0.28); pHp = Math.min(pMaxHp, pHp + heal);
+                  pd.cooldown = 12; sound.pickup('powerup'); addPopup(px, 2.2, pz, heal, false, true); showToast('NANITE PAD: INTEGRITY RESTORED');
+                } else if (pd.kind === 'energy' && pEnergy < pMaxEnergy) {
+                  pEnergy = pMaxEnergy; pd.cooldown = 10; sound.pickup('powerup'); addPopup(px, 2.2, pz, 100, false, false, 'MAX ENERGY'); showToast('ENERGY PAD: REACTOR CHARGED');
+                }
+              }
+            }
+          }
         }
 
         if ((mouseDown || touchFiring || heldKeys.has('KeyJ')) && fireCooldown <= 0) fireActiveWeapon();
@@ -2234,7 +2656,7 @@
         } else if (enemies.length === 0) {
           if (waveClearDelay <= 0) {
             waveClearDelay = 1.6;
-            if ((selectedMode === 'story' && wave >= 4) || selectedMode === 'boss_challenge') { finishRun(true); return; }
+            if ((selectedMode === 'story' && wave >= currentLevelDef.waves) || selectedMode === 'boss_challenge') { finishRun(true); return; }
           } else {
             waveClearDelay -= dt; if (waveClearDelay <= 0) beginWave(wave + 1);
           }
@@ -2242,6 +2664,11 @@
 
         for (let i = 0; i < enemies.length; i++) {
           const e = enemies[i]; e.animTime += dt * 6;
+          if (e.rig.rotors) for (let r = 0; r < e.rig.rotors.length; r++) e.rig.rotors[r].rotation.y += dt * 26;
+          if (e.rig.coreRings && e.rig.coreRings.length >= 2) {
+            e.rig.coreRings[0].rotation.z += dt * 2.2;
+            e.rig.coreRings[1].rotation.z -= dt * 1.8;
+          }
           if (e.hitFlashTimer > 0) {
             e.hitFlashTimer -= dt;
             e.rig.flashMaterials.forEach((m) => { m.emissive.setHex(e.hitFlashTimer > 0 ? 0xffffff : 0x000000); m.emissiveIntensity = e.hitFlashTimer > 0 ? 0.75 : 0; });
@@ -2316,6 +2743,15 @@
           const p = projectiles[i]; p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.mesh.position.set(p.x, p.y, p.z);
           let rem = p.life <= 0;
           if (!rem && builtEnv) for (const o of builtEnv.obstacles) if (Math.hypot(p.x - o.x, p.z - o.z) < o.radius) { rem = true; spawnBurst(p.x, p.y, p.z, 0x38bdf8, 4, 4); break; }
+          if (!rem && p.isPlayer && builtEnv && builtEnv.barrels) {
+            for (const b of builtEnv.barrels) {
+              if (b.active && Math.hypot(p.x - b.x, p.z - b.z) <= b.radius + 0.35) {
+                b.hp -= p.damage; rem = true; spawnBurst(p.x, p.y, p.z, 0xf97316, 6, 5);
+                if (b.hp <= 0) detonateBarrel(b);
+                break;
+              }
+            }
+          }
           if (!rem && p.isPlayer) {
             for (let ei = enemies.length - 1; ei >= 0; ei--) {
               const e = enemies[ei]; if (p.hitIds.has(e.id)) continue;
