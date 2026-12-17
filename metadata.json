@@ -1,0 +1,6 @@
+{
+  "name": "Shadow City – The Last Survivor",
+  "description": "A cinematic 3D cyberpunk survival action game featuring six atmospheric environments, upgradeable weapons and abilities, boss battles, and procedural WebGL graphics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
